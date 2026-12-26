@@ -40,7 +40,25 @@
   </div>
 </nav>
 
+<div id="requests" role="region" aria-label="People who want to join" aria-live="polite"></div>
+
 <aside id="panel" aria-label="Figures and map">
+  <section id="together">
+    <h2>Play together</h2>
+    <div id="alone" class="row"><button id="host">Host a session</button><button id="join">Join with a code</button></div>
+    <div id="hosting" hidden>
+      <span class="label">Join code</span>
+      <output id="code"></output>
+      <button id="copy-link">Copy invite link</button>
+      <ul id="people"></ul>
+      <p id="nobody" class="small">Nobody has joined yet. You decide who gets in, and the session runs while this page stays open.</p>
+      <button id="end-session" class="danger">End session</button>
+    </div>
+    <div id="playing" hidden>
+      <p>You are <b id="playing-name"></b>. <span id="line" role="status"></span></p>
+      <button id="leave" class="danger">Leave the table</button>
+    </div>
+  </section>
   <section id="chosen" hidden>
     <h2>Selected figure</h2>
     <label for="fig-name">Name</label>
@@ -52,9 +70,12 @@
       <option value="1">Medium, 1 square</option><option value="2">Large, 2 by 2</option>
       <option value="3">Huge, 3 by 3</option><option value="4">Gargantuan, 4 by 4</option>
     </select>
+    <label for="fig-owner">Moved by</label>
+    <select id="fig-owner"></select>
+    <label class="check"><input type="checkbox" id="fig-hidden"> Hide from the players</label>
     <div class="row"><button id="fig-copy">Duplicate</button><button id="fig-remove" class="danger">Remove</button></div>
   </section>
-  <section>
+  <section class="dm">
     <h2>Add a figure</h2>
     <div id="kinds"></div>
   </section>
@@ -63,7 +84,7 @@
     <ul id="roster"></ul>
     <label class="check"><input type="checkbox" id="show-names" checked> Show names above figures</label>
   </section>
-  <section>
+  <section class="dm">
     <h2>Map</h2>
     <label for="ground">Ground</label>
     <select id="ground">
@@ -81,6 +102,19 @@
     <p class="small">Your map is saved in this browser, on this device.</p>
   </section>
 </aside>
+
+<dialog id="join-dialog" aria-labelledby="join-title">
+  <form id="join-form" autocomplete="off">
+    <h2 id="join-title">Join a table</h2>
+    <label for="join-code">Join code</label>
+    <input id="join-code" maxlength="12" placeholder="K7Q-P3M" autocapitalize="characters" spellcheck="false">
+    <label for="join-name">Your name</label>
+    <input id="join-name" maxlength="24">
+    <p id="join-error" role="alert"></p>
+    <p id="join-status" role="status"></p>
+    <div class="row"><button id="join-go" class="main" type="submit">Join</button><button id="join-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
 
 <div id="tools" role="toolbar" aria-label="Map tools"></div>
 

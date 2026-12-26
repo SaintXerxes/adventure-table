@@ -133,10 +133,10 @@ function nameTag(text) {
 }
 
 export class Table {
-  // on: { select(id), move(id, x, y), paint(x, y, first), paintEnd(), drag(info|null) }
+  // on: { select(id), move(id, x, y), paint(x, y, first), paintEnd(), drag(info|null), canMove(id) }
   constructor(canvas, on) {
     this.canvas = canvas; this.on = on;
-    this.tool = 'move'; this.selected = null; this.names = true;
+    this.tool = 'move'; this.selected = null; this.names = true; this.others = new Map();
     this.figures = new Map();
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -360,11 +360,11 @@ export class Table {
     const keep = new Set();
     for (const f of this.scene.figures) {
       keep.add(f.id);
-      const look = `${f.kind}|${f.color}`;
+      const look = `${f.kind}|${f.color}|${!!f.hidden}`;
       let it = this.figures.get(f.id);
       if (it && it.look !== look) { this.dropFigure(f.id); it = null; }
       if (!it) {
-        const model = buildFigure(f.kind, f.color);
+        const model = buildFigure(f.kind, f.color, f.hidden);
         model.userData.id = f.id;
         model.position.copy(this.spot(f));
         model.rotation.y = f.dir * Math.PI / 180;
@@ -443,8 +443,8 @@ export class Table {
       if (e.pointerType !== 'touch') this.canvas.setPointerCapture(e.pointerId);
       return;
     }
-    const id = this.figureUnder(e);
-    if (!id) return;
+    const id = this.pressed.figure = this.figureUnder(e);
+    if (!id || !this.on.canMove(id)) return;
     const f = this.scene.figures.find(i => i.id === id), it = this.figures.get(id);
     const p = this.onPlane(it.goal.y) ?? it.goal;
     this.drag = { id, f, it, pointer: e.pointerId, dx: p.x - it.goal.x, dz: p.z - it.goal.z, plane: it.goal.y, x: f.x, y: f.y, moved: false };
@@ -479,7 +479,7 @@ export class Table {
       this.target.visible = this.path.visible = true;
       this.target.position.copy(land).setY(land.y + 0.07); this.target.scale.setScalar(s);
       this.path.geometry.setFromPoints([d.it.goal.clone().setY(d.it.goal.y + 0.12), land.clone().setY(land.y + 0.12)]);
-      this.on.drag({ x: e.clientX, y: e.clientY, feet: distanceFeet(d.f.x, d.f.y, d.x, d.y) });
+      this.on.drag({ x: e.clientX, y: e.clientY, feet: distanceFeet(d.f.x, d.f.y, d.x, d.y), id: d.id, spot: { x: px + w / 2, z: pz + h / 2 } });
       return;
     }
     if (e.pointerType === 'mouse' && !e.buttons) {
@@ -501,7 +501,20 @@ export class Table {
       return;
     }
     const p = this.pressed;
-    if (!cancelled && this.tool === 'move' && e.button === 0 && p && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 5) this.on.select(null);
+    if (!cancelled && this.tool === 'move' && e.button === 0 && p && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 5) this.on.select(p.figure ?? null);
+  }
+
+  // Another player is holding this figure over the table right now.
+  hold(id, spot) {
+    if (spot) this.others.set(id, { ...spot, until: performance.now() + 4000 }); else this.others.delete(id);
+  }
+  heldByOther(id, it) {
+    const o = this.others.get(id);
+    if (!o) return null;
+    if (o.until < performance.now()) { this.others.delete(id); return null; }
+    const { w, h } = this.scene, s = it.size;
+    const x = THREE.MathUtils.clamp(o.x, s / 2, w - s / 2), z = THREE.MathUtils.clamp(o.z, s / 2, h - s / 2);
+    return new THREE.Vector3(x - w / 2, heightAt(this.scene, Math.round(x - s / 2), Math.round(z - s / 2), s) + 0.4, z - h / 2);
   }
 
   cancelGesture() {
@@ -543,7 +556,7 @@ export class Table {
     const ease = calm ? 1 : 1 - Math.exp(-dt * 13);
     for (const [id, it] of this.figures) {
       const held = this.drag?.id === id && this.drag.hold;
-      it.model.position.lerp(held || it.goal, held ? Math.max(ease, 0.45) : ease);
+      it.model.position.lerp(held || this.heldByOther(id, it) || it.goal, held ? Math.max(ease, 0.45) : ease);
       let turn = (it.turn - it.model.rotation.y) % (Math.PI * 2);
       if (turn > Math.PI) turn -= Math.PI * 2; else if (turn < -Math.PI) turn += Math.PI * 2;
       it.model.rotation.y += turn * ease;

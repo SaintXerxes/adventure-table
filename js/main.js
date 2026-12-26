@@ -3,6 +3,7 @@ import { Store, TILES, MOODS, sampleScene, emptyScene, cleanScene, freeSpot, new
 import { Table } from './table.js';
 import { FIGURE_KINDS, figureThumbnails } from './figures.js';
 import { load, save, readMapImage } from './storage.js';
+import { setUpTogether } from './together.js';
 
 const $ = id => document.getElementById(id);
 const COLORS = {
@@ -33,24 +34,36 @@ const savedScene = cleanScene(await load('scene'));
 const store = new Store(savedScene ?? sampleScene());
 let tool = 'move', selected = null, erasing = false, imageUrl = savedImage;
 
-let toastTimer;
-function toast(text) {
+let toastTimer, together;
+function toast(text, ms = 3200) {
   $('toast').textContent = text;
   $('toast').classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('toast').classList.remove('on'), 3200);
+  toastTimer = setTimeout(() => $('toast').classList.remove('on'), ms);
 }
 
 let table;
 try {
   table = new Table($('canvas'), {
     select, drag: showDistance,
-    move: (id, x, y) => store.moveFigure(id, x, y),
+    move: moveFigure, canMove: id => !together.isPlayer() || together.owns(store.figure(id)),
     paint, paintEnd: () => store.commit(),
   });
 } catch (err) {
   $('loading').textContent = 'This browser cannot show 3D. Try a current Chrome, Edge or Firefox.';
   throw err;
+}
+
+// The DM moves figures at once. A player asks the DM's computer, and shows the
+// move already so that it feels immediate.
+function moveFigure(id, x, y) {
+  if (!together.isPlayer()) { store.moveFigure(id, x, y); return; }
+  if (!together.owns(store.figure(id))) return;
+  const before = store.figure(id), { x: ox, y: oy } = before;
+  store.moveFigure(id, x, y);
+  const f = store.figure(id);
+  if (f.x !== ox || f.y !== oy) together.move(id, f.x, f.y);
+  else together.held(id, null);
 }
 
 // ---- drawing on the map ----
@@ -97,9 +110,17 @@ function select(id) {
   drawPanel();
 }
 
+let lastHeld = 0, heldId = null;
 function showDistance(d) {
   $('distance').hidden = !d;
-  if (!d) return;
+  if (!d) {
+    // A drop is followed by a move; this covers drags that were given up.
+    if (heldId) together.held(heldId, null);
+    heldId = null;
+    return;
+  }
+  heldId = d.id;
+  if (performance.now() - lastHeld > 60) { lastHeld = performance.now(); together.held(d.id, d.spot); }
   $('distance').textContent = `${d.feet} ft`;
   $('distance').style.left = `${Math.min(d.x, innerWidth - 90)}px`;
   $('distance').style.top = `${Math.max(d.y, 50)}px`;
@@ -145,6 +166,11 @@ $('fig-size').onchange = e => store.update(s => {
   f.size = Math.min(+e.target.value, s.w, s.h);
   f.x = Math.min(f.x, s.w - f.size); f.y = Math.min(f.y, s.h - f.size);
 }, 'figures');
+$('fig-owner').onchange = e => together.give(selected, e.target.value);
+$('fig-hidden').onchange = e => store.update(() => {
+  const f = store.figure(selected);
+  if (e.target.checked) f.hidden = true; else delete f.hidden;
+}, 'figures');
 $('fig-copy').onclick = () => { const f = store.figure(selected); if (f) addFigure(f.kind, f); };
 $('fig-remove').onclick = () => removeFigure(selected);
 $('show-names').onchange = e => { table.names = e.target.checked; };
@@ -155,6 +181,10 @@ function drawPanel() {
   if (f) {
     if (document.activeElement !== $('fig-name')) $('fig-name').value = f.name;
     $('fig-size').value = f.size;
+    $('fig-hidden').checked = !!f.hidden;
+    const people = [['', 'DM only'], ...together.players()];
+    $('fig-owner').replaceChildren(...people.map(([id, name]) => new Option(name, id)));
+    $('fig-owner').value = f.owner ?? '';
     for (const b of $('fig-colors').children) b.setAttribute('aria-pressed', b.dataset.color === f.color);
   }
   const focused = document.activeElement?.dataset?.figure;
@@ -163,7 +193,7 @@ function drawPanel() {
     const dot = document.createElement('i'), name = document.createElement('span');
     b.dataset.figure = i.id;
     dot.style.setProperty('--c', i.color);
-    name.textContent = i.name || 'No name';
+    name.textContent = (i.name || 'No name') + (i.hidden ? ' (hidden)' : together.owns(i) ? ' (you)' : '');
     b.append(dot, name);
     b.setAttribute('aria-pressed', i.id === selected);
     b.onclick = () => { setTool('move'); select(i.id); table.lookAt(i.id); $('canvas').focus({ preventScroll: true }); };
@@ -234,15 +264,17 @@ function togglePanel(open) {
 
 addEventListener('keydown', e => {
   const typing = e.target.matches('input:not([type=checkbox]),select');
-  if (e.key === 'Escape') { e.target.blur?.(); table.cancelGesture(); setTool('move'); select(null); togglePanel(false); return; }
+  if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { e.target.blur?.(); table.cancelGesture(); setTool('move'); select(null); togglePanel(false); return; }
   if (typing) return;
+  if (document.querySelector('dialog[open]')) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (together.isPlayer()) return;
     const k = e.key.toLowerCase();
     if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) store.redo(); else store.undo(); }
     return;
   }
   const f = store.figure(selected);
-  if (!f) return;
+  if (!f || !table.on.canMove(f.id)) return;
   const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (step) {
     e.preventDefault();
@@ -250,26 +282,69 @@ addEventListener('keydown', e => {
     const turns = Math.round(table.controls.getAzimuthalAngle() / (Math.PI / 2));
     let [x, y] = step;
     for (let i = 0; i < ((turns % 4) + 4) % 4; i++) [x, y] = [y, -x];
-    store.moveFigure(f.id, f.x + x, f.y + y);
-  } else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeFigure(f.id); }
+    moveFigure(f.id, f.x + x, f.y + y);
+  } else if (!together.isPlayer() && e.key === 'Delete' || !together.isPlayer() && e.key === 'Backspace') { e.preventDefault(); removeFigure(f.id); }
 });
 
 // ---- start ----
 
 let warned = false;
 store.onChange(async (scene, what) => {
+  if (together.isPlayer()) { if (what !== 'commit') redraw(scene, what); return; } // the DM's map is not ours to save
   if (what === 'commit') {
     $('undo').disabled = !store.past.length;
     $('redo').disabled = !store.future.length;
     if (!await save('scene', JSON.parse(store.saved)) && !warned) { warned = true; toast('This browser does not allow saving, so the map is lost when you close the page.'); }
     return;
   }
+  redraw(scene, what);
+  together.sceneChanged(what);
+});
+
+function redraw(scene, what) {
   if (what === 'name') return;
   if (selected && !store.figure(selected)) { selected = null; table.selected = null; }
   table.show(scene, what);
   drawMapFields();
   drawPanel();
+  if (together.isPlayer()) $('hint').textContent = scene.figures.some(together.owns) ? 'Drag your figure to move it. Drag the table to turn it.' : 'Look around. Your DM still has to give you a figure.';
+}
+
+// ---- playing together ----
+
+let own; // our own map, put aside while we sit at someone else's table
+together = setUpTogether({
+  store, table, toast,
+  image: () => imageUrl,
+  figuresChanged: () => drawPanel(),
+  enterAsPlayer() {
+    store.commit();
+    own = { scene: store.scene, past: store.past, future: store.future };
+    select(null); setTool('move'); togglePanel(false);
+    $('map-name').readOnly = true;
+    table.setImage(null);
+    store.past = []; store.future = [];
+    fresh = true;
+  },
+  leaveAsPlayer() {
+    select(null);
+    $('map-name').readOnly = false;
+    Object.assign(store, own);
+    store.saved = JSON.stringify(store.scene);
+    table.setImage(imageUrl);
+    redraw(store.scene, 'all');
+    setTool('move'); table.view();
+  },
+  showScene(scene, what) {
+    const same = store.scene.w === scene.w && store.scene.h === scene.h;
+    store.scene = scene; store.saved = JSON.stringify(scene); store.past = [];
+    redraw(scene, what);
+    if (fresh || !same) table.view();
+    fresh = false;
+  },
+  showImage: url => table.setImage(url),
 });
+let fresh = false;
 
 await Promise.all(['700 40px "Alegreya Sans"', '600 30px "Grenze Gotisch"'].map(f => document.fonts.load(f))).catch(() => {});
 const pictures = figureThumbnails('#a83232');
@@ -291,3 +366,4 @@ drawPanel();
 $('loading').remove();
 table.start();
 window.tabletop = { store, table };
+together.begin();

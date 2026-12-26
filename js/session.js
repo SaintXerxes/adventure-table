@@ -1,0 +1,194 @@
+// The rules of playing together. This file knows nothing about the internet: it
+// is handed connections that can send() and close(), which keeps it testable.
+//
+// The DM's browser holds the only true copy of the scene. Players send wishes
+// ("move my figure there") and get back what they are allowed to see.
+import { cleanScene } from './state.js';
+
+export const PROTOCOL = 1;
+const MAX_PLAYERS = 12;
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // no 0/O or 1/I/L, they get mixed up
+
+export function makeCode(random = n => crypto.getRandomValues(new Uint32Array(n))) {
+  return [...random(6)].map(n => ALPHABET[n % ALPHABET.length]).join('');
+}
+export const showCode = code => `${code.slice(0, 3)}-${code.slice(3)}`;
+export function readCode(text) {
+  const code = String(text).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return code.length === 6 && [...code].every(c => ALPHABET.includes(c)) ? code : null;
+}
+export const cleanName = name => String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 24);
+
+// Each device has a secret key. Others only ever see this fingerprint of it, so
+// nobody can pretend to be another player.
+export async function fingerprint(key) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return [...new Uint8Array(hash)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// What players may know. Hidden figures never leave the DM's computer.
+export function playerView(scene) {
+  return {
+    name: scene.name, w: scene.w, h: scene.h, ground: scene.ground, mood: scene.mood, grid: scene.grid, tiles: scene.tiles,
+    figures: scene.figures.filter(f => !f.hidden).map(({ hidden, ...f }) => f),
+  };
+}
+
+export class HostSession {
+  // on: { changed(), joined(name), left(name), held(id, spot|null) }
+  constructor(store, getImage, on, wait = 50) {
+    this.store = store; this.getImage = getImage; this.on = on; this.wait = wait;
+    this.guests = new Map(); // connection -> { id, name, state, sent, seen }
+    this.welcome = new Set(); // players let in before may come back without asking
+    this.lastPush = 0; this.timer = null;
+  }
+  list(state) { return [...this.guests.values()].filter(g => g.state === state); }
+
+  connected(conn) {
+    if (this.guests.size >= MAX_PLAYERS * 2) { conn.close(); return; }
+    this.guests.set(conn, { conn, state: 'new', id: null, name: '', sent: {}, seen: Date.now() });
+  }
+
+  async receive(conn, msg) {
+    const g = this.guests.get(conn);
+    if (!g || !msg || typeof msg !== 'object') return;
+    g.seen = Date.now();
+    if (msg.t === 'hello' && g.state === 'new') {
+      if (msg.v !== PROTOCOL) { this.refuse(g, 'version'); return; }
+      if (typeof msg.key !== 'string' || msg.key.length < 16 || msg.key.length > 64) { this.refuse(g, 'declined'); return; }
+      g.state = 'checking';
+      g.id = await fingerprint(msg.key);
+      if (!this.guests.has(conn)) return;
+      g.name = cleanName(msg.name) || 'Player';
+      // The same player on a fresh connection replaces the old one.
+      for (const o of [...this.guests.values()]) if (o !== g && o.id === g.id) { this.guests.delete(o.conn); o.conn.close(); }
+      if (this.welcome.has(g.id)) this.admit(g.id);
+      else { g.state = 'waiting'; conn.send({ t: 'waiting' }); this.on.changed(); }
+    } else if (g.state !== 'in') return;
+    else if (msg.t === 'move') this.move(g, msg);
+    else if (msg.t === 'held') this.held(g, msg);
+    else if (msg.t === 'bye') this.lost(conn);
+  }
+
+  byId(id) { return [...this.guests.values()].find(g => g.id === id); }
+
+  admit(id) {
+    const g = this.byId(id);
+    if (!g || g.state === 'in') return;
+    if (this.list('in').length >= MAX_PLAYERS) { this.refuse(g, 'full'); return; }
+    g.state = 'in';
+    this.welcome.add(id);
+    g.conn.send({ t: 'welcome', you: id });
+    this.pushTo(g);
+    this.on.joined(g.name);
+    this.on.changed();
+  }
+  refuse(g, why) {
+    g.conn.send({ t: 'refused', why });
+    this.guests.delete(g.conn);
+    // Leaves the message time to arrive.
+    setTimeout(() => g.conn.close(), 500);
+    this.on.changed();
+  }
+  decline(id) { const g = this.byId(id); if (g) this.refuse(g, 'declined'); }
+  remove(id) { this.welcome.delete(id); const g = this.byId(id); if (g) this.refuse(g, 'removed'); }
+
+  lost(conn) {
+    const g = this.guests.get(conn);
+    if (!g) return;
+    this.guests.delete(conn);
+    conn.close();
+    if (g.state === 'in') {
+      for (const f of this.store.scene.figures) if (f.owner === g.id) this.tellHeld(f, null, null);
+      this.on.left(g.name);
+    }
+    this.on.changed();
+  }
+
+  end() {
+    clearTimeout(this.timer); this.timer = null;
+    for (const g of [...this.guests.values()]) this.refuse(g, 'ended');
+  }
+
+  // Called regularly, to notice connections that went away silently.
+  tick(now = Date.now()) {
+    for (const g of [...this.guests.values()]) {
+      if (now - g.seen > 45000 || (g.state === 'new' && now - g.seen > 15000)) this.lost(g.conn);
+      else if (g.state !== 'new') g.conn.send({ t: 'ping' });
+    }
+  }
+
+  owned(g, id) { return this.store.scene.figures.find(f => f.id === id && f.owner === g.id && !f.hidden); }
+
+  move(g, { id, x, y }) {
+    const f = this.owned(g, id);
+    if (f) this.tellHeld(f, null, g);
+    if (f && Number.isInteger(x) && Number.isInteger(y)) this.store.moveFigure(id, x, y);
+    // Always answer with the truth, in case the move was not allowed.
+    delete g.sent.figures;
+    this.push();
+  }
+  held(g, { id, x, z }) {
+    const f = this.owned(g, id);
+    if (f) this.tellHeld(f, Number.isFinite(x) && Number.isFinite(z) ? { x, z } : null, g);
+  }
+  // Someone is dragging a figure: show it to everybody else while it moves.
+  tellHeld(f, spot, from) {
+    if (!f || f.hidden) return;
+    for (const g of this.list('in')) if (g !== from) g.conn.send({ t: 'held', id: f.id, ...(spot ?? {}) });
+    if (from) this.on.held(f.id, spot);
+  }
+
+  push() {
+    if (this.timer) return;
+    const rest = this.wait - (Date.now() - this.lastPush);
+    if (rest <= 0) this.pushNow();
+    else this.timer = setTimeout(() => { this.timer = null; this.pushNow(); }, rest);
+  }
+  pushNow() {
+    this.lastPush = Date.now();
+    for (const g of this.list('in')) this.pushTo(g);
+  }
+  // Sends only the parts that changed since the last time.
+  pushTo(g) {
+    const view = playerView(this.store.scene), part = {};
+    if (view.ground === 'image') view.image = this.getImage() ?? null;
+    for (const [key, value] of Object.entries(view)) {
+      const now = key === 'image' ? value : JSON.stringify(value);
+      if (g.sent[key] !== now) { part[key] = value; g.sent[key] = now; }
+    }
+    if (Object.keys(part).length) g.conn.send({ t: 'scene', part });
+  }
+}
+
+const isPicture = url => typeof url === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]*$/.test(url);
+
+export class PlayerSession {
+  // on: { waiting(), welcome(), scene(scene, what), image(url), held(id, spot|null), refused(why) }
+  constructor(on) { this.on = on; this.raw = null; this.id = null; this.state = 'connecting'; }
+
+  connected(conn, name, key) {
+    this.conn = conn; this.raw = null; this.state = 'connecting';
+    conn.send({ t: 'hello', v: PROTOCOL, name, key });
+  }
+  receive(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'ping') this.conn.send({ t: 'pong' });
+    else if (msg.t === 'waiting') { this.state = 'waiting'; this.on.waiting(); }
+    else if (msg.t === 'welcome') { this.state = 'in'; this.id = String(msg.you); this.on.welcome(); }
+    else if (msg.t === 'refused') { this.state = 'refused'; this.on.refused(String(msg.why)); }
+    else if (msg.t === 'held') this.on.held(String(msg.id), Number.isFinite(msg.x) && Number.isFinite(msg.z) ? { x: msg.x, z: msg.z } : null);
+    else if (msg.t === 'scene' && msg.part && typeof msg.part === 'object') {
+      const { image, ...part } = msg.part, first = !this.raw;
+      this.raw = { ...this.raw, ...part };
+      if (isPicture(image)) this.on.image(image);
+      const keys = Object.keys(part);
+      if (!keys.length) return;
+      const only = key => keys.every(k => k === key);
+      this.on.scene(cleanScene(this.raw), first ? 'all' : only('figures') ? 'figures' : only('tiles') ? 'tiles' : only('mood') ? 'mood' : 'all');
+    }
+  }
+  owns(figure) { return this.state === 'in' && !!figure && figure.owner === this.id; }
+  move(id, x, y) { if (this.state === 'in') this.conn.send({ t: 'move', id, x, y }); }
+  held(id, spot) { if (this.state === 'in') this.conn.send({ t: 'held', id, ...(spot ?? {}) }); }
+}

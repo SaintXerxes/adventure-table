@@ -187,13 +187,15 @@ const KINDS = {
 export const FIGURE_KINDS = Object.entries(KINDS).map(([kind, k]) => ({ kind, label: k.label, size: k.size ?? 1 }));
 
 const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.08, flatShading: true });
+// Figures hidden from the players look like ghosts to the DM.
+const ghost = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, transparent: true, opacity: 0.62 });
 const baseGeo = cyl(0.42, 0.46, 0.08, 28), rimGeo = ring(0.42, 0.028);
 const baseMat = new THREE.MeshStandardMaterial({ color: '#241d1e', roughness: 0.5 });
 
-export function buildFigure(kind, color) {
+export function buildFigure(kind, color, hidden = false) {
   const def = KINDS[kind] ?? KINDS.villager;
   const parts = def.build(color);
-  const body = new THREE.Mesh(mergeGeometries(parts), paint);
+  const body = new THREE.Mesh(mergeGeometries(parts), hidden ? ghost : paint);
   parts.forEach(p => p.dispose());
   body.position.y = 0.08;
   const base = new THREE.Mesh(baseGeo, baseMat);
@@ -203,7 +205,7 @@ export function buildFigure(kind, color) {
   rim.position.y = 0.075;
   const group = new THREE.Group();
   group.add(body, base, rim);
-  group.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+  group.traverse(o => { if (o.isMesh) { o.castShadow = !hidden; o.receiveShadow = true; } });
   group.userData.dispose = () => { body.geometry.dispose(); rim.material.dispose(); };
   return group;
 }

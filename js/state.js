@@ -101,6 +101,8 @@ export function cleanScene(raw) {
       color: /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : '#888888',
       x: clampInt(f.x, 0, w - size, 0), y: clampInt(f.y, 0, h - size, 0),
       dir: Number(f.dir) || 0,
+      ...(/^[0-9a-f]{16}$/.test(f.owner) && { owner: f.owner }), // the player who moves it
+      ...(f.hidden === true && { hidden: true }), // only the DM sees it
     });
   }
   return scene;
