@@ -3,11 +3,12 @@
 //
 // The DM's browser holds the only true copy of the scene. Players send wishes
 // ("move my figure there") and get back what they are allowed to see.
-import { cleanScene } from './state.js';
+import { cleanScene, figureCovered, covered, stateOf } from './state.js';
+import { cleanRoll, rollDice, MODES } from './dice.js';
 import { cleanCharacter } from './character.js';
 import { isOwn } from './sounds.js';
 
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 const MAX_PLAYERS = 12;
 const CHUNK = 48 * 1024, MAX_FILE = 60e6; // sound files travel in small pieces, so that the game stays quick
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // no 0/O or 1/I/L, they get mixed up
@@ -29,17 +30,26 @@ export async function fingerprint(key) {
   return [...new Uint8Array(hash)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-// What a player may know. Hidden figures never leave the DM's computer, and
-// which character belongs to a figure is only told to its own player.
+// What a player may know. Hidden figures and whatever lies under the fog never
+// leave the DM's computer. Of a monster's hit points only "bloodied" or "down" is
+// told, and which character belongs to a figure is only told to its own player.
+export const inSight = (scene, f, me) => !f.hidden && (f.owner === me || !figureCovered(scene, f));
 export function playerView(scene, me) {
+  const { fight } = scene, seen = scene.figures.filter(f => inSight(scene, f, me)), ids = new Set(seen.map(f => f.id));
   return {
-    name: scene.name, w: scene.w, h: scene.h, ground: scene.ground, mood: scene.mood, grid: scene.grid, tiles: scene.tiles,
-    figures: scene.figures.filter(f => !f.hidden).map(({ hidden, sheet, ...f }) => sheet && f.owner === me ? { ...f, sheet } : f),
+    name: scene.name, w: scene.w, h: scene.h, ground: scene.ground, mood: scene.mood, grid: scene.grid, fog: scene.fog ?? null,
+    tiles: scene.fog == null ? scene.tiles : Object.fromEntries(Object.entries(scene.tiles).filter(([key]) => !covered(scene, ...key.split(',').map(Number)))),
+    figures: seen.map(({ hidden, sheet, monster, hp, state, ...f }) => {
+      const health = stateOf({ hp, state });
+      return { ...f, ...(sheet && f.owner === me && { sheet }), ...(health && { state: health }) };
+    }),
+    fight: fight ? { round: fight.round, turn: ids.has(fight.turn) ? fight.turn : null, list: fight.list.filter(e => ids.has(e.id)) } : null,
   };
 }
 
 export class HostSession {
   // on: { changed(), joined(name), left(name), held(id, spot|null), character(guest, character, bring),
+  //       roll(roll, guest) shows a throw, initiative(guest, total),
   //       sound() gives what plays now, file(id) gives { type, data } of a sound the players may hear }
   constructor(store, getImage, on, wait = 50) {
     this.store = store; this.getImage = getImage; this.on = on; this.wait = wait;
@@ -74,6 +84,7 @@ export class HostSession {
     } else if (g.state !== 'in') return;
     else if (msg.t === 'move') this.move(g, msg);
     else if (msg.t === 'held') this.held(g, msg);
+    else if (msg.t === 'roll') this.playerRoll(g, msg);
     else if (msg.t === 'want') await this.sendPiece(g, msg);
     else if (msg.t === 'character') {
       const character = cleanCharacter(msg.character);
@@ -148,6 +159,22 @@ export class HostSession {
     const f = this.owned(g, id);
     if (f) this.tellHeld(f, Number.isFinite(x) && Number.isFinite(z) ? { x, z } : null, g);
   }
+  // ---- dice ----
+
+  // The dice of the players fall on the DM's computer, so nobody can cheat.
+  playerRoll(g, msg) {
+    const now = Date.now();
+    if (now - (g.rolled ?? 0) < 150) return;
+    g.rolled = now;
+    const roll = rollDice(msg.text, Object.hasOwn(MODES, msg.mode) ? msg.mode : 'normal');
+    if (!roll) return;
+    const clean = cleanRoll({ ...roll, who: g.name, label: msg.label });
+    this.tellRoll(clean);
+    this.on.roll(clean, g);
+    if (msg.init === true) this.on.initiative(g, clean.total);
+  }
+  tellRoll(roll) { for (const g of this.list('in')) g.conn.send({ t: 'roll', roll }); }
+
   // ---- sound ----
 
   tellSound() { for (const g of this.list('in')) g.conn.send({ t: 'sound', mix: this.on.sound() }); }
@@ -172,7 +199,7 @@ export class HostSession {
   // Someone is dragging a figure: show it to everybody else while it moves.
   tellHeld(f, spot, from) {
     if (!f || f.hidden) return;
-    for (const g of this.list('in')) if (g !== from) g.conn.send({ t: 'held', id: f.id, ...(spot ?? {}) });
+    for (const g of this.list('in')) if (g !== from && inSight(this.store.scene, f, g.id)) g.conn.send({ t: 'held', id: f.id, ...(spot ?? {}) });
     if (from) this.on.held(f.id, spot);
   }
 
@@ -201,7 +228,7 @@ export class HostSession {
 const isPicture = url => typeof url === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]*$/.test(url);
 
 export class PlayerSession {
-  // on: { waiting(), welcome(), scene(scene, what), image(url), held(id, spot|null), hp(id, { now, temp }), sound(mix), effect(id, variant), refused(why) }
+  // on: { waiting(), welcome(), scene(scene, what), image(url), held(id, spot|null), hp(id, { now, temp }), sound(mix), effect(id, variant), roll(roll), refused(why) }
   constructor(on, character = null) { this.on = on; this.character = character; this.raw = null; this.id = null; this.state = 'connecting'; this.downloads = new Map(); }
 
   connected(conn, name, key) {
@@ -216,6 +243,7 @@ export class PlayerSession {
     else if (msg.t === 'refused') { this.state = 'refused'; this.on.refused(String(msg.why)); }
     else if (msg.t === 'sound') this.on.sound(msg.mix);
     else if (msg.t === 'effect') this.on.effect(String(msg.id), Number(msg.variant));
+    else if (msg.t === 'roll') { const roll = cleanRoll(msg.roll); if (roll) this.on.roll(roll); }
     else if (msg.t === 'piece') this.piece(msg);
     else if (msg.t === 'hp') this.on.hp(String(msg.id), { now: msg.now, temp: msg.temp });
     else if (msg.t === 'held') this.on.held(String(msg.id), Number.isFinite(msg.x) && Number.isFinite(msg.z) ? { x: msg.x, z: msg.z } : null);
@@ -225,8 +253,8 @@ export class PlayerSession {
       if (isPicture(image)) this.on.image(image);
       const keys = Object.keys(part);
       if (!keys.length) return;
-      const only = key => keys.every(k => k === key);
-      this.on.scene(cleanScene(this.raw), first ? 'all' : only('figures') ? 'figures' : only('tiles') ? 'tiles' : only('mood') ? 'mood' : 'all');
+      const only = (...some) => keys.every(k => some.includes(k));
+      this.on.scene(cleanScene(this.raw), first ? 'all' : only('figures', 'fight') ? 'figures' : only('tiles', 'fog', 'figures', 'fight') ? 'fog' : only('mood') ? 'mood' : 'all');
     }
   }
   // Gets a sound file from the DM's computer, piece by piece. Resolves to a
@@ -278,6 +306,7 @@ export class PlayerSession {
     const same = !bring && JSON.stringify({ ...old, hp: { ...old.hp, now: 0, temp: 0 } }) === JSON.stringify({ ...character, hp: { ...character.hp, now: 0, temp: 0 } });
     this.conn.send(same ? { t: 'hp', now: character.hp.now, temp: character.hp.temp } : { t: 'character', character, bring });
   }
+  roll(text, mode, label, init = false) { if (this.state === 'in') this.conn.send({ t: 'roll', text, mode, label, init }); }
   move(id, x, y) { if (this.state === 'in') this.conn.send({ t: 'move', id, x, y }); }
   held(id, spot) { if (this.state === 'in') this.conn.send({ t: 'held', id, ...(spot ?? {}) }); }
 }

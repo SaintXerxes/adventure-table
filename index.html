@@ -36,10 +36,18 @@
     <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
     <button id="view-top" title="Look straight down">From above</button>
     <button id="view-table" title="Back to the normal view">At the table</button>
+    <button id="open-codex" class="dm" aria-expanded="false" aria-controls="codex">Monsters</button>
+    <button id="open-dice" aria-expanded="false" aria-controls="dice">Dice</button>
     <button id="open-sound" aria-expanded="false" aria-controls="sound">Sound</button>
     <button id="open-panel" aria-expanded="false" aria-controls="panel">Figures and map</button>
   </div>
 </nav>
+
+<section id="turns" aria-label="Order of the fight" hidden>
+  <b id="round"></b>
+  <ol id="order"></ol>
+  <div class="row"><button id="my-initiative" hidden>Roll initiative</button><button id="turn-back" class="dm" title="One turn back">Back</button><button id="turn-next" class="dm main"></button></div>
+</section>
 
 <div id="requests" role="region" aria-label="People who want to join" aria-live="polite"></div>
 
@@ -74,6 +82,16 @@
     <input id="fig-name" maxlength="40" autocomplete="off">
     <span class="label">Colour</span>
     <div id="fig-colors" class="swatches" role="group" aria-label="Colour"></div>
+    <div id="fig-health">
+      <div class="hp"><p><b id="fig-hp-now"></b> <span id="fig-hp-max"></span> <span id="fig-hp-temp"></span></p><div class="bar"><i id="fig-hp-bar"></i></div>
+        <div class="row"><input id="fig-amount" type="number" min="1" max="999" inputmode="numeric" placeholder="0" aria-label="Hit points"><button id="fig-damage">Damage</button><button id="fig-heal">Heal</button></div></div>
+    </div>
+    <button id="fig-monster" class="wide" hidden>Open statblock</button>
+    <button id="fig-sheet" class="wide" hidden>Open character sheet</button>
+    <button id="fig-fight" class="wide" hidden>Add to the fight</button>
+    <details id="fig-conditions"><summary>Conditions</summary><div id="conditions"></div></details>
+    <label for="fig-max">Maximum hit points</label>
+    <input id="fig-max" type="number" min="1" max="9999" placeholder="Not counted">
     <label for="fig-size">Size</label>
     <select id="fig-size">
       <option value="1">Medium, 1 square</option><option value="2">Large, 2 by 2</option>
@@ -82,8 +100,23 @@
     <label for="fig-owner">Moved by</label>
     <select id="fig-owner"></select>
     <label class="check"><input type="checkbox" id="fig-hidden"> Hide from the players</label>
-    <button id="fig-sheet" class="wide" hidden>Open character sheet</button>
     <div class="row"><button id="fig-copy">Duplicate</button><button id="fig-remove" class="danger">Remove</button></div>
+  </section>
+  <section class="dm">
+    <h2>Fight</h2>
+    <p id="no-fight" class="small">Everyone on the table takes part. Monsters roll their initiative at once, players roll their own.</p>
+    <ul id="fighters"></ul>
+    <div class="row"><button id="start-fight">Start a fight</button><button id="roll-rest" hidden>Roll for the rest</button><button id="end-fight" class="danger" hidden>End the fight</button></div>
+  </section>
+  <section class="dm">
+    <h2>Fog</h2>
+    <label class="check"><input type="checkbox" id="fog-on"> Cover the map for the players</label>
+    <div id="fog-more">
+      <label for="sight">Player figures uncover what they see</label>
+      <select id="sight"><option value="0">No, I uncover it myself</option><option value="4">Up to 20 feet away</option><option value="6">Up to 30 feet away</option><option value="12">Up to 60 feet away</option><option value="24">Up to 120 feet away</option></select>
+      <p class="small">Drag with "Reveal" or "Cover" from the bar below to change whole areas.</p>
+      <div class="row"><button id="cover-all">Cover all</button><button id="reveal-all">Reveal all</button></div>
+    </div>
   </section>
   <section class="dm">
     <h2>Add a figure</h2>
@@ -188,6 +221,50 @@
 </aside>
 
 <aside id="sheet" class="side" aria-label="Character sheet" hidden></aside>
+
+<aside id="codex" class="side" aria-label="Monsters" hidden>
+  <header><h2>Monsters</h2><button id="codex-close" class="close">Close</button></header>
+  <div id="codex-list">
+    <label for="codex-search" class="sr">Search by name</label>
+    <input id="codex-search" type="search" placeholder="Search by name" autocomplete="off">
+    <div class="pair">
+      <div><label for="codex-type" class="sr">Kind</label><select id="codex-type"></select></div>
+      <div><label for="codex-cr" class="sr">Challenge rating</label><select id="codex-cr"></select></div>
+    </div>
+    <ul id="monsters"></ul>
+    <p id="no-monsters" class="small" hidden></p>
+    <button id="more-monsters" class="wide" hidden>Show more</button>
+    <h3>My own monsters</h3>
+    <button id="new-monster" class="wide">Add a monster from a statblock</button>
+    <div class="row"><button id="save-monsters" hidden>Save mine to a file</button><button id="load-monsters">Open a saved file</button></div>
+    <input type="file" id="monster-file" accept=".json,application/json" class="sr" tabindex="-1" aria-label="File with monsters">
+    <details><summary>Where the monsters come from</summary><p class="small">This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at <a href="https://www.dndbeyond.com/srd" target="_blank" rel="noopener">dndbeyond.com/srd</a>. The SRD 5.2.1 is licensed under the <a href="https://creativecommons.org/licenses/by/4.0/legalcode" target="_blank" rel="noopener">Creative Commons Attribution 4.0 International License</a>. The layout is changed. Prepared from the data of 5e-bits and Open5e.</p></details>
+  </div>
+  <div id="statblock" hidden></div>
+</aside>
+
+<section id="rolls" aria-label="Dice" class="quiet">
+  <ol id="roll-log" aria-live="polite"></ol>
+  <form id="dice" autocomplete="off" hidden>
+    <div id="dice-kinds" class="row"></div>
+    <div class="beside"><input id="dice-text" maxlength="60" placeholder="1d20" aria-label="Dice to roll" spellcheck="false"><button type="button" id="dice-clear">Clear</button></div>
+    <div id="dice-mode" role="group" aria-label="Advantage"></div>
+    <label class="check dm"><input type="checkbox" id="dice-secret"> Keep my rolls secret</label>
+    <div class="beside"><button class="main" type="submit">Roll</button><button type="button" id="dice-close">Close</button></div>
+  </form>
+</section>
+
+<dialog id="monster-dialog" aria-labelledby="monster-title">
+  <form id="monster-form" method="dialog" autocomplete="off">
+    <h2 id="monster-title"></h2>
+    <label for="monster-text">Statblock</label>
+    <textarea id="monster-text" rows="14" spellcheck="false" placeholder="Copy a statblock from a book, a PDF or a web page and paste it here."></textarea>
+    <button id="monster-example" type="button">Fill in an example to change</button>
+    <p id="monster-check" role="status"></p>
+    <div class="pair"><div><label for="monster-kind">Figure</label><select id="monster-kind"></select></div><div><span class="label">Colour</span><div id="monster-colors" class="swatches" role="group" aria-label="Colour"></div></div></div>
+    <div class="row"><button id="monster-save" class="main" type="submit">Save</button><button id="monster-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
 
 <div id="tools" role="toolbar" aria-label="Map tools"></div>
 

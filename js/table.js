@@ -9,7 +9,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildFigure, animateFigure, reflections, part, box, cyl, cone, ball, ring, lathe } from './figures.js';
 import { noise, setTime, flameMaterial, flameShape, flicker, rippleTexture, waterMask, waterMaterial, paintTexture, speckle, slabs, planks, bricks } from './effects.js';
 import { Room, tableProps } from './room.js';
-import { TILES, distanceFeet, heightAt } from './state.js';
+import { DiceTray } from './dice3d.js';
+import { TILES, covered, distanceFeet, heightAt, stateOf } from './state.js';
 
 // How each mood lights the map. The room around it has its own light.
 const LOOKS = {
@@ -31,6 +32,9 @@ const textures = {
   snow: () => paintTexture(1024, 1024, (g, s, r) => speckle(g, s, r, '#dfe4e6', ['#ffffff', '#b9c6ce', '#eef2f2', '#a7b6c0'], 1500, 6, 40), 1 / 8),
   stone: () => paintTexture(1024, 1024, (g, s, r) => slabs(g, s, r, 8, ['#76706b', '#817a72', '#6b6663', '#88807a'], '#37322f'), 1 / 8),
   wood: () => paintTexture(1024, 1024, (g, s, r) => planks(g, s, r, ['#80552f', '#8f6238', '#744a29', '#9a6b3f']), 1 / 4),
+  mist: () => paintTexture(512, 512, (g, s, r) => {
+    speckle(g, s, r, '#17131d', ['#241d2c', '#0f0c14', '#2c2434', '#1c1824'], 260, 40, 120);
+  }, 1 / 9),
   desk: () => paintTexture(1024, 1024, (g, s, r) => planks(g, s, r, ['#6e4226', '#7a4b2c', '#633a21', '#83512f'], 5), 1 / 12),
   slab: () => paintTexture(512, 512, (g, s, r) => slabs(g, s, r, 2, ['#8e867c', '#9b9287', '#837b73'], '#3f3836'), 1),
   brick: () => paintTexture(512, 512, (g, s, r) => bricks(g, s, r), 1),
@@ -93,17 +97,24 @@ const models = {
 };
 const TALL_PINE = (x, y) => noise(x, y, 11) > 0.58;
 
-function nameTag(text) {
-  const c = document.createElement('canvas'), g = c.getContext('2d'), font = '700 40px "Alegreya Sans", sans-serif';
-  g.font = font;
-  c.width = Math.ceil(g.measureText(text).width) + 40; c.height = 60;
-  g.font = font;
-  g.fillStyle = 'rgba(28,17,20,.82)'; g.beginPath(); g.roundRect(0, 0, c.width, 60, 14); g.fill();
-  g.fillStyle = '#f6ead7'; g.textBaseline = 'middle'; g.fillText(text, 20, 32);
+// The sign above a figure: its name, what ails it, and for the DM a bar with its hit points.
+function nameTag(text, notes = '', health = null) {
+  const c = document.createElement('canvas'), g = c.getContext('2d'), font = '700 40px "Alegreya Sans", sans-serif', small = '500 29px "Alegreya Sans", sans-serif';
+  const wide = (t, f) => { g.font = f; return t ? g.measureText(t).width : 0; };
+  c.width = Math.ceil(Math.max(wide(text, font), wide(notes, small), health == null ? 0 : 130)) + 40; c.height = (text ? 60 : 12) + (notes ? 34 : 0) + (health == null ? 0 : 16);
+  g.fillStyle = 'rgba(28,17,20,.82)'; g.beginPath(); g.roundRect(0, 0, c.width, c.height, 14); g.fill();
+  g.textBaseline = 'middle'; g.textAlign = 'center';
+  g.fillStyle = '#f6ead7'; g.font = font; g.fillText(text, c.width / 2, 32);
+  g.fillStyle = '#ffb59f'; g.font = small; g.fillText(notes, c.width / 2, text ? 70 : 24);
+  if (health != null) {
+    const y = c.height - 17, w = c.width - 32;
+    g.fillStyle = '#543a40'; g.fillRect(16, y, w, 8);
+    g.fillStyle = health > 0.5 ? '#7fe0c4' : health > 0.25 ? '#ffcf6a' : '#ff8a70'; g.fillRect(16, y, w * health, 8);
+  }
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true, fog: false, toneMapped: false }));
-  s.scale.set(c.width / 60 * 0.3, 0.3, 1);
+  s.scale.set(c.width / 60 * 0.3, c.height / 60 * 0.3, 1); s.center.set(0.5, 0);
   s.renderOrder = 10;
   return s;
 }
@@ -149,6 +160,7 @@ export class Table {
     this.terrain = new THREE.Group();
     this.board = new THREE.Group();
     this.world.add(this.board, this.terrain);
+    this.dice = new DiceTray(this.world); this.blind = false; // blind: fog hides everything, as for the players
     this.makeMarkers(); this.makeMotes(); this.makeScreen();
     this.ray = new THREE.Raycaster();
     this.time = 0; this.lastFrame = performance.now();
@@ -217,6 +229,7 @@ export class Table {
     this.hover = flat(new THREE.PlaneGeometry(0.94, 0.94), '#fff3da', 0.28);
     this.target = flat(new THREE.PlaneGeometry(0.94, 0.94), '#7fe0c4', 0.5);
     this.halo = flat(new THREE.RingGeometry(0.47, 0.56, 40), '#7fe0c4', 0.95);
+    this.turnRing = flat(new THREE.RingGeometry(0.5, 0.62, 44), '#ffcf5a', 0.95);
     this.path = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#7fe0c4', depthTest: false, transparent: true, toneMapped: false }));
     this.path.visible = false; this.path.frustumCulled = false; this.path.renderOrder = 4;
     this.world.add(this.path);
@@ -242,7 +255,7 @@ export class Table {
     this.scene = scene;
     if (what === 'all' || what === 'board') this.buildBoard();
     if (what === 'all' || what === 'board' || what === 'mood') this.applyMood();
-    if (what === 'all' || what === 'board' || what === 'tiles') this.buildTerrain();
+    if (what === 'all' || what === 'board' || what === 'tiles' || what === 'fog') { this.buildTerrain(); this.buildFog(); }
     if (what !== 'mood') this.placeFigures();
   }
 
@@ -348,7 +361,7 @@ export class Table {
         const f = fit(x, y);
         m.compose(new THREE.Vector3(x + 0.5 - w / 2, f.y ?? 0, y + 0.5 - h / 2), q.setFromAxisAngle(up, f.turn ?? 0), new THREE.Vector3(f.s ?? 1, f.sy ?? f.s ?? 1, f.s ?? 1));
         mesh.setMatrixAt(i, m);
-        const v = mat === mats.flame ? 1 : 0.88 + noise(x, y, 5) * 0.22;
+        const v = (mat === mats.flame ? 1 : 0.88 + noise(x, y, 5) * 0.22) * (covered(this.scene, x, y) ? 0.4 : 1);
         mesh.setColorAt(i, tint.setRGB(v, v, v));
       });
       mesh.castShadow = shadow; mesh.receiveShadow = true;
@@ -399,12 +412,29 @@ export class Table {
     }
   }
 
+  // What the players have not seen yet lies in the dark. The DM looks through it.
+  buildFog() {
+    const { w, h, fog } = this.scene;
+    if (this.veil) { this.world.remove(this.veil); this.veil.geometry.dispose(); this.veil.material.alphaMap.dispose(); this.veil.material.dispose(); this.veil = null; }
+    if (fog == null) return;
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = w; c.height = h;
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff';
+    for (let i = 0; i < fog.length; i++) if (fog[i] !== '1') g.fillRect(i % w, Math.floor(i / w), 1, 1);
+    const mask = new THREE.CanvasTexture(c), mist = texture('mist');
+    mask.generateMipmaps = false; mask.minFilter = mask.magFilter = THREE.LinearFilter;
+    mist.repeat.set(w * mist.userData.perCell, h * mist.userData.perCell);
+    this.veil = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: mist, alphaMap: mask, color: this.blind ? '#ffffff' : '#a9b4e0', transparent: true, opacity: this.blind ? 1 : 0.62, depthWrite: false, toneMapped: false }));
+    this.veil.rotation.x = -Math.PI / 2; this.veil.position.y = 0.1; this.veil.renderOrder = 1;
+    this.world.add(this.veil);
+  }
+
   // Tufts and a few flowers on the bare squares of a meadow.
   growGrass(at) {
     const { w, h } = this.scene, tufts = [], flowers = [];
     const per = Math.min(5, 2600 / (w * h));
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      if (at(x, y) && at(x, y) !== 'tree') continue;
+      if (at(x, y) && at(x, y) !== 'tree' || covered(this.scene, x, y)) continue;
       for (let i = 0; i < per; i++) {
         const q = [x + noise(x, y, i + 20), y + noise(x, y, i + 40), noise(x, y, i + 60)];
         // Keep clear of the water's edge.
@@ -453,10 +483,13 @@ export class Table {
       it.model.scale.setScalar(f.size * 0.98);
       it.away = it.model.position.distanceTo(it.goal);
       it.size = f.size;
-      if (it.tagText !== f.name) {
+      it.state = stateOf(f);
+      const notes = [it.state === 'down' ? 'down' : it.state === 'bloodied' && 'bloodied', ...(f.conditions ?? []).map(c => c.toLowerCase())].filter(Boolean).join(', '), health = f.hp ? f.hp.now / f.hp.max : null;
+      const sign = `${f.name}|${notes}|${health}`;
+      if (it.tagText !== sign) {
         if (it.tag) { this.world.remove(it.tag); it.tag.material.map.dispose(); it.tag.material.dispose(); it.tag = null; }
-        it.tagText = f.name;
-        if (f.name) this.world.add(it.tag = nameTag(f.name));
+        it.tagText = sign;
+        if (f.name || notes || health != null) this.world.add(it.tag = nameTag(f.name, notes, health));
       }
     }
     for (const id of [...this.figures.keys()]) if (!keep.has(id)) this.dropFigure(id);
@@ -606,6 +639,16 @@ export class Table {
     this.on.drag(null);
   }
 
+  // Throws dice into the middle of the view. look: dm, player or secret.
+  throwDice(roll, look) {
+    const at = this.controls.target.clone(), eye = this.camera.position.clone().sub(at), far = eye.length();
+    const toward = eye.setY(0).lengthSq() > 0.01 ? eye.normalize() : new THREE.Vector3(0, 0, 1);
+    const { w, h } = this.scene, size = Math.min(far * 0.026, 1);
+    at.addScaledVector(toward, far * 0.08);
+    const height = (x, z) => { let top = 0; for (const [a, b] of [[0, 0], [size, 0], [-size, 0], [0, size], [0, -size]]) top = Math.max(top, heightAt(this.scene, Math.floor(x + a + w / 2), Math.floor(z + b + h / 2))); return top; };
+    this.dice.throw(roll, look, { at, toward, size, height }, this.time, still.matches);
+  }
+
   // ---- camera ----
 
   view(kind = 'table') {
@@ -647,13 +690,13 @@ export class Table {
         pos.y += gap.y * (calm ? 1 : 1 - Math.exp(-dt * 16));
       }
       const speed = dt && !held ? Math.hypot(pos.x - from.x, pos.z - from.z) / dt / it.size : 0;
-      if (!calm) animateFigure(it.model, this.time, dt, speed, held ? 1 : 0);
+      if (!calm) animateFigure(it.model, this.time, dt, speed, held ? 1 : 0, it.state === 'down' ? 1 : 0);
       let turn = (it.turn - it.model.rotation.y) % (Math.PI * 2);
       if (turn > Math.PI) turn -= Math.PI * 2; else if (turn < -Math.PI) turn += Math.PI * 2;
       it.model.rotation.y += turn * ease;
       if (it.tag) {
         it.tag.visible = this.names || id === this.selected;
-        it.tag.position.copy(it.model.position).y += it.size * 1.2 + 0.22;
+        it.tag.position.copy(it.model.position).y += it.size * (it.state === 'down' ? 0.62 : 1.16) + 0.1;
       }
     }
     const sel = this.figures.get(this.selected);
@@ -662,6 +705,14 @@ export class Table {
       this.halo.position.copy(sel.model.position).y += 0.075;
       this.halo.scale.setScalar(sel.size * (1 + Math.sin(t * 3) * 0.02));
     }
+    const turn = this.figures.get(this.scene.fight?.turn);
+    this.turnRing.visible = !!turn;
+    if (turn) {
+      this.turnRing.position.copy(turn.model.position).y += 0.07;
+      this.turnRing.scale.setScalar(turn.size * (1.06 + Math.sin(t * 4) * 0.05));
+    }
+    this.dice.tick(this.time);
+    if (this.veil && !calm) this.veil.material.map.offset.set(Math.sin(t * 0.05) * 0.06, t * 0.004);
     // Only the torches nearest to where you look cast light, which keeps it fast.
     const near = [...this.torches].sort((a, b) => a.distanceToSquared(this.controls.target) - b.distanceToSquared(this.controls.target));
     this.lamps.forEach((l, i) => {

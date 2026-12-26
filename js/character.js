@@ -153,7 +153,7 @@ export function cleanCharacter(raw) {
     id: /^c[0-9a-f]{16}$/.test(raw.id) ? raw.id : newCharacterId(),
     name: text(raw.name, 40).trim() || 'Unnamed character',
     classes, level: levelOf(classes), species: text(raw.species, 60).trim(), background: text(raw.background, 60).trim(),
-    kind: /^[a-z]{1,20}$/.test(raw.kind) ? raw.kind : figureFor(classes),
+    kind: typeof raw.kind === 'string' && /^[a-z]{1,20}$/.test(raw.kind) ? raw.kind : figureFor(classes),
     color: /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color : '#4a55b0',
     size: clampInt(raw.size, 1, 4, 1),
     ac: clampInt(raw.ac, 0, 60, 10), init: bonus(raw.init), prof: clampInt(raw.prof, 0, 20, 2), speed: text(raw.speed, 120).trim(),

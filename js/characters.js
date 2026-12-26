@@ -4,7 +4,7 @@ import { FIGURE_KINDS } from './figures.js';
 import { loadAll, remove, save } from './storage.js';
 
 const $ = id => document.getElementById(id);
-const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children.filter(c => c != null && c !== '')); return e; };
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children.filter(c => c != null && c !== '' && c !== false)); return e; };
 const SKILL_NAMES = Object.entries({ dex: ['Acrobatics', 'Sleight of Hand', 'Stealth'], wis: ['Animal Handling', 'Insight', 'Medicine', 'Perception', 'Survival'], int: ['Arcana', 'History', 'Investigation', 'Nature', 'Religion'], str: ['Athletics'], cha: ['Deception', 'Intimidation', 'Performance', 'Persuasion'] })
   .flatMap(([ability, names]) => names.map(name => ({ name, ability }))).sort((a, b) => a.name.localeCompare(b.name));
 
@@ -174,6 +174,12 @@ export async function setUpCharacters(app) {
     $('hp-bar').dataset.low = hp.now <= hp.max / 4;
   }
 
+  // A number that can be thrown with a click.
+  const thrown = (text, dice, label, options) => el('button', { type: 'button', className: 'throw', textContent: text, title: `Roll ${label}`, onclick: () => app.roll(dice, label, options) });
+  const check = (n, label, options) => thrown(signed(n), `1d20${n < 0 ? '-' : '+'}${Math.abs(n)}`, label, options);
+  const hitOf = text => { const m = /^\s*([+\-−–]?)\s*(\d+)\s*$/.exec(text ?? ''); return m ? (m[1] && m[1] !== '+' ? -1 : 1) * Number(m[2]) : null; };
+  const damageOf = text => /\d*d\d+(?:\s*[+\-−–]\s*\d+)?/i.exec(text ?? '')?.[0];
+
   function sheet(c, isMine) {
     const fact = (label, value) => value === '' || value == null ? null : el('div', {}, el('b', { textContent: value }), el('span', { textContent: label }));
     const part = (title, ...content) => {
@@ -205,13 +211,14 @@ export async function setUpCharacters(app) {
         el('div', { className: 'row' }, el('input', { id: 'hp-amount', type: 'number', min: 1, max: 999, inputMode: 'numeric', placeholder: '0', ariaLabel: 'Hit points' }),
           el('button', { textContent: 'Damage', onclick: act(damage) }), el('button', { textContent: 'Heal', onclick: act(heal) }),
           el('button', { textContent: 'Temporary', title: 'Temporary hit points do not add up, the higher number counts', onclick: act((hp, n) => ({ ...hp, temp: Math.max(hp.temp, n) })) }))),
-      el('div', { className: 'facts' }, fact('Armour class', c.ac), fact('Initiative', signed(c.init)), fact('Proficiency', signed(c.prof)), fact('Hit dice', c.hitDice)),
+      el('div', { className: 'facts' }, fact('Armour class', c.ac), el('div', {}, el('b', {}, check(c.init, 'Initiative')), el('span', { textContent: 'Initiative' })), fact('Proficiency', signed(c.prof)), fact('Hit dice', c.hitDice)),
       el('p', { className: 'lines' }, ...[['Speed', c.speed], ['Senses', c.senses], ['Passive', Object.entries(c.passives).filter(([, n]) => n != null).map(([k, n]) => `${k} ${n}`).join(', ')], ['Defenses', c.defenses]]
         .filter(([, v]) => v).map(([k, v]) => el('span', {}, el('b', { textContent: k }), ` ${v}`))),
       el('table', { className: 'scores' }, el('thead', {}, el('tr', {}, ...['Ability', 'Score', 'Bonus', 'Save'].map(t => el('th', { textContent: t, scope: 'col' })))),
-        el('tbody', {}, ...Object.entries(ABILITIES).map(([k, label]) => { const a = c.abilities[k]; return el('tr', {}, el('th', { scope: 'row', textContent: label }), el('td', { textContent: a.score }), el('td', { textContent: signed(modifier(a.score)) }), el('td', { className: a.prof ? 'good' : '', textContent: signed(a.save), title: a.prof ? 'Proficient' : '' })); }))),
-      part('Skills', c.skills.length && el('ul', { className: 'skills' }, ...c.skills.map(s => el('li', { className: s.prof ? 'good' : '', title: s.prof === 'E' ? 'Expertise' : s.prof ? 'Proficient' : '' }, el('span', { textContent: s.name }), el('b', { textContent: signed(s.bonus) }))))),
-      part('Attacks', c.attacks.map(a => el('div', { className: 'entry' }, el('b', { textContent: a.name }), el('span', { textContent: [a.hit && `${a.hit} to hit`, a.damage].filter(Boolean).join(' · ') }), a.notes && el('span', { textContent: a.notes })))),
+        el('tbody', {}, ...Object.entries(ABILITIES).map(([k, label]) => { const a = c.abilities[k]; return el('tr', {}, el('th', { scope: 'row', textContent: label }), el('td', { textContent: a.score }), el('td', {}, check(modifier(a.score), label)), el('td', { className: a.prof ? 'good' : '', title: a.prof ? 'Proficient' : '' }, check(a.save, `${label} save`))); }))),
+      part('Skills', c.skills.length && el('ul', { className: 'skills' }, ...c.skills.map(s => el('li', { className: s.prof ? 'good' : '', title: s.prof === 'E' ? 'Expertise' : s.prof ? 'Proficient' : '' }, el('span', { textContent: s.name }), check(s.bonus, s.name))))),
+      part('Attacks', c.attacks.map(a => el('div', { className: 'entry' }, el('b', { textContent: a.name }), el('span', {}, ...(hitOf(a.hit) == null ? [a.hit] : [check(hitOf(a.hit), a.name), ' to hit']), a.hit && a.damage && ' · ',
+          ...(damageOf(a.damage) ? [thrown(damageOf(a.damage), damageOf(a.damage), `${a.name}, damage`), a.damage.replace(damageOf(a.damage), '')] : [a.damage])), a.notes && el('span', { textContent: a.notes })))),
       part('Actions', long(c.actions)),
       part('Spells', [c.spellcasting.dc || c.spellcasting.attack ? el('p', { textContent: [c.spellcasting.ability, c.spellcasting.dc && `save DC ${c.spellcasting.dc}`, c.spellcasting.attack && `${c.spellcasting.attack} to hit`].filter(Boolean).join(', ') }) : null, ...spells]),
       part('Features', long(c.features)),
@@ -236,6 +243,12 @@ export async function setUpCharacters(app) {
   $('sheet').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   return {
     draw, close, show,
+    setHp(c, isMine, hp) {
+      const next = cleanCharacter({ ...c, hp });
+      if (isMine) { store(next); return; }
+      app.changedOther(next);
+      if (open && !open.mine && open.character.id === c.id) { open.character = next; drawHp(next); }
+    },
     get: id => mine.get(id),
     // News about a character from elsewhere: the DM changed our hit points, or
     // a player changed theirs while the DM has the sheet open.

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { beasts } from './beasts.js';
 
 const SKIN = '#dba27a', STEEL = '#c3c9d1', IRON = '#6f757e', GOLD = '#e0b04a', WOOD = '#6e4a2c', LEATHER = '#5a3b26', DARK = '#2c2529', BONE = '#e2d8c0';
 const METAL = new Set([STEEL, IRON, GOLD]);
@@ -300,6 +301,8 @@ const KINDS = {
   } },
 };
 
+Object.assign(KINDS, beasts({ part, box, cyl, cone, orb, ring, lathe, limb, shade, eyes, brows, arm, legs, cloak, colors: { STEEL, IRON, GOLD, WOOD, LEATHER, DARK, BONE } }));
+
 export const FIGURE_KINDS = Object.entries(KINDS).map(([kind, k]) => ({ kind, label: k.label, size: k.size ?? 1 }));
 
 const materials = {
@@ -355,14 +358,22 @@ export function buildFigure(kind, color, hidden = false) {
 }
 
 // Moves the joints. speed: squares per second right now; held: 0 to 1, lifted off the table.
-export function animateFigure(group, t, dt, speed, held) {
+// down: 1 lies on the ground.
+export function animateFigure(group, t, dt, speed, held, down = 0) {
   const r = group.userData.rig, T = t + r.phase, blend = 1 - Math.exp(-dt * 10);
   r.walk += (Math.min(speed / 3, 1) * (1 - held) - r.walk) * blend;
   r.lift += (held - r.lift) * blend;
+  r.fall = (r.fall ?? down) + (down * (1 - held) - (r.fall ?? down)) * blend * 0.6;
   r.step += dt * (5 + Math.min(speed, 9) * 1.15);
   const w = r.walk, l = r.lift, s = Math.sin(r.step), breath = Math.sin(T * 1.9), quad = r.gait === 'quad', robe = r.gait === 'robe';
   r.all.position.y = BASE + Math.abs(Math.cos(r.step)) * 0.05 * w;
   r.all.rotation.set(0.1 * w - 0.12 * l + Math.sin(T * 5) * 0.05 * l, 0, (robe ? 0.09 : 0.035) * s * w + Math.sin(T * 3.7) * 0.07 * l);
+  if (r.fall > 0.001) {
+    // Falls over: two-legged ones on their back, four-legged ones on their side.
+    const f = r.fall;
+    r.all.rotation.set(r.all.rotation.x * (1 - f) - (quad ? 0 : 1.5 * f), 0, r.all.rotation.z * (1 - f) + (quad ? 1.45 * f : 0));
+    r.all.position.set(quad ? 0.3 * f : 0, BASE + (quad ? 0.1 : 0.17) * f, quad ? 0 : 0.42 * f);
+  } else r.all.position.x = r.all.position.z = 0;
   r.body.scale.set(1 + breath * 0.007, 1 + breath * 0.013, 1 + breath * 0.012);
   // Looks around slowly, with pauses.
   const look = Math.max(-1, Math.min(1, Math.sin(T * 0.37) * 1.9 + Math.sin(T * 0.83) * 0.6));

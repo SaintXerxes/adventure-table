@@ -31,6 +31,7 @@ button{cursor:pointer}
 button:hover:not(:disabled){background:#4c3339}
 button:disabled{opacity:.45;cursor:default}
 button[aria-pressed=true]{background:var(--jade);border-color:var(--jade);color:var(--jade-ink)}
+button[aria-pressed=true]:hover:not(:disabled){background:#a3efd9}
 :focus-visible{outline:2px solid var(--jade);outline-offset:2px}
 .danger{color:var(--danger)}
 .row{display:flex;flex-wrap:wrap;gap:8px}
@@ -101,8 +102,9 @@ dialog input{width:100%}
 dialog p{margin:10px 0 0}dialog p:empty{display:none}
 #join-error{color:var(--danger)}
 dialog .row{margin-top:16px}dialog .row button{flex:1}
-[data-mode=playing] :is(.dm,#tools,#undo,#redo,#moods,#chosen){display:none}
+[data-mode=playing] :is(.dm,#tools,#undo,#redo,#moods,#chosen){display:none!important}
 [data-mode=playing] #toast{bottom:24px}
+[data-mode=playing] #rolls{bottom:20px}
 
 /* Characters */
 .wide{width:100%;margin-top:8px}
@@ -189,7 +191,104 @@ input[type=range]{width:100%;min-height:32px;padding:0;border:0;background:none;
 #sound .x{flex:none;width:44px;padding:0;font-size:22px;color:var(--soft);background:none;border-color:transparent}
 #sound-wake{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;padding:12px 20px;border-radius:12px;background:var(--panel);font-size:19px;pointer-events:none}
 body:not([data-mode=playing]) .player{display:none}
-@media(min-width:1081px){.side-open #toast{left:calc(50% + 200px);max-width:calc(100% - 432px)}.side-open>header{left:420px;width:calc(100% - 420px - 780px);min-width:180px}.side-open #hint{display:none}.side-open #tools{left:400px;max-width:calc(100% - 748px)}}
+
+/* Dice */
+#rolls{position:fixed;z-index:2;right:332px;bottom:106px;width:270px;display:grid;gap:8px;pointer-events:none;transition:opacity .5s}
+#rolls.quiet{opacity:0;visibility:hidden;transition:opacity .5s,visibility 0s .5s}
+#roll-log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:216px;overflow:hidden}
+#rolls.open #roll-log{overflow-y:auto;pointer-events:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+#roll-log li:first-child{margin-top:auto}
+#roll-log li{flex:none;padding:7px 12px 9px;border-radius:12px;background:var(--panel);border:1px solid var(--line);overflow-wrap:anywhere}
+#roll-log li.secret{border-style:dashed;border-color:#a68fd6}
+#roll-log p{margin:0;font-size:15px;color:var(--soft)}
+#roll-log p b{color:var(--ink)}
+#roll-log li>div{display:flex;align-items:center;gap:12px}
+#roll-log strong{min-width:44px;font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}
+#roll-log .top,#roll-log .top~*{color:var(--jade)}#roll-log .flop{color:var(--danger)}
+.how>span{display:block;font-size:15px}
+.how .dice{display:flex;flex-wrap:wrap;gap:3px;align-items:center;color:var(--soft)}
+.die{min-width:22px;padding:0 5px;border-radius:5px;background:var(--raise);color:var(--ink);text-align:center;font-variant-numeric:tabular-nums}
+.die.out{text-decoration:line-through;opacity:.55}
+#roll-log .rolling :is(strong,.dice,.note){visibility:hidden}
+#dice{padding:14px;border-radius:14px;background:var(--panel);border:1px solid var(--line);pointer-events:auto}
+#dice-kinds{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+#dice-kinds button{padding:6px 2px}
+#dice .beside{margin-top:8px}
+#dice input:not([type=checkbox]){width:100%}
+[aria-invalid=true]{border-color:var(--danger)}
+#dice-mode{display:grid;grid-template-columns:1.25fr .8fr 1.05fr;gap:4px;margin-top:8px}
+#dice-mode button{padding:6px 2px;font-size:15px}
+#dice .check{display:flex;align-items:center;gap:10px;min-height:40px;margin-top:4px;cursor:pointer}
+.throw{min-height:0;margin:0 -1px;padding:0 4px;border-radius:5px;border-color:transparent;border-bottom:1px solid var(--jade);background:none;color:var(--jade);font:inherit;font-weight:700;line-height:1.35;font-variant-numeric:tabular-nums}
+.throw:hover:not(:disabled){background:var(--jade);color:var(--jade-ink)}
+.scores .throw,.skills .throw,.facts .throw{margin-right:-5px}
+.facts .throw{margin-left:-5px;line-height:1.05}
+.scores td:not(.good) .throw,.skills li:not(.good) .throw{color:var(--ink);border-bottom-color:#9a7f78}
+.scores td:not(.good) .throw:hover,.skills li:not(.good) .throw:hover{color:var(--jade-ink)}
+
+/* Monsters */
+#codex header{justify-content:space-between}
+#codex-list>input,#codex-list select{width:100%}
+#codex-list>input{margin-top:12px}
+#codex .pair{margin-top:8px}
+#monsters{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:4px}
+#monsters button{display:flex;align-items:center;gap:10px;width:100%;padding:2px 10px 2px 4px;text-align:left;background:none;border-color:transparent}
+#monsters button:hover{background:var(--raise)}
+#monsters img{width:48px;height:48px;flex:none}
+#monsters span{display:grid}
+#monsters small{font-size:15px;color:var(--soft)}
+#codex h3{margin:22px 0 6px;padding-top:16px;border-top:1px solid var(--line);font:600 25px/1.1 "Grenze Gotisch",serif}
+#codex details{margin-top:18px}
+#codex a{color:var(--jade)}
+#statblock header{margin-top:14px;justify-content:flex-start}
+#statblock header img{width:84px;height:84px;flex:none}
+#statblock h2{outline:none}
+.place{margin-top:12px;padding:12px 14px 6px;border-radius:12px;background:var(--raise)}
+.place .beside{grid-template-columns:70px 1fr}
+.place .check{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+#statblock .text{white-space:pre-line;margin:8px 0}
+#statblock h4{padding-bottom:3px;border-bottom:1px solid var(--line);font-size:23px}
+#monster-dialog{width:min(620px,calc(100% - 24px));max-height:calc(100% - 24px)}
+textarea{width:100%;padding:10px 12px;font:16px/1.4 "Alegreya Sans",Candara,"Segoe UI",sans-serif;color:var(--ink);background:var(--raise);border:1px solid var(--line);border-radius:8px;resize:vertical}
+textarea::placeholder{color:var(--soft)}
+#monster-dialog select{width:100%}
+#monster-dialog .label{margin:12px 0 4px}
+#monster-dialog .pair{align-items:start}
+
+/* Fights */
+#panel .hp{margin-top:12px}
+#fig-hp-now{font-size:30px;line-height:1;font-variant-numeric:tabular-nums}
+#panel .hp p{margin:0}
+#fig-hp-temp{color:var(--jade);font-weight:700}
+#panel .hp input{width:58px;flex:none}
+#panel .hp button{padding-inline:6px;background:#4c3339}
+#fig-conditions{margin-top:8px}
+#fig-conditions summary{min-height:44px;padding:10px 0;cursor:pointer;overflow-wrap:anywhere}
+#conditions{display:flex;flex-wrap:wrap;gap:5px}
+#conditions button{min-height:36px;padding:4px 10px;font-size:15px}
+#fighters{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+#fighters li{display:flex;align-items:center;gap:6px}
+#fighters span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#panel #fighters input{width:64px;min-height:40px;padding:4px 6px;text-align:center}
+#fighters .x{width:40px;min-height:40px;padding:0;font-size:22px;color:var(--soft);background:none;border-color:transparent}
+#no-fight{margin:0}
+#turns{position:fixed;z-index:2;left:20px;right:336px;top:128px;width:max-content;max-width:calc(100% - 356px);margin:auto;display:flex;align-items:center;gap:12px;padding:6px 8px 6px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+#turns>b{flex:none;font:600 23px/1 "Grenze Gotisch",serif}
+#order{position:relative;list-style:none;display:flex;gap:4px;margin:0;padding:0;overflow-x:auto;scrollbar-width:none}
+#order li{flex:none}
+#order button{display:flex;align-items:center;gap:7px;padding:6px 10px;background:none;border-color:transparent}
+#order button:hover{background:var(--raise)}
+#order i{width:12px;height:12px;border-radius:50%;background:var(--c)}
+#order small{font-size:15px;color:var(--soft);font-variant-numeric:tabular-nums}
+#order [aria-current]{background:#ffcf5a;border-color:#ffcf5a;color:#33220a;font-weight:700}
+#order [aria-current]:hover{background:#ffdc85}
+#order [aria-current] small{color:inherit}
+#order .down span{text-decoration:line-through;opacity:.6}
+.unseen{align-self:center;padding:0 8px;color:var(--soft)}
+#turns .row{flex:none;flex-wrap:nowrap}
+.fighting #requests{top:200px}
+
+@media(min-width:1081px){.side-open #toast{left:calc(50% + 200px);max-width:calc(100% - 432px)}.side-open>header{left:420px;width:calc(100% - 420px - 780px);min-width:180px}.side-open #hint{display:none}.side-open #tools{left:400px;max-width:calc(100% - 748px)}.side-open #turns{left:416px;max-width:calc(100% - 752px)}}
 
 @media(max-width:1080px){
   #requests{right:0;top:180px}
@@ -204,8 +303,16 @@ body:not([data-mode=playing]) .player{display:none}
   #panel{top:auto;left:0;width:auto;bottom:0;max-height:min(56%,520px);transform:translateY(100%);visibility:hidden;transition:transform .2s,visibility .2s;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;z-index:3}
   #panel.open{transform:none;visibility:visible}
   #panel.open~#tools{display:none}
+  #rolls{right:12px;bottom:100px}
+  #panel.open~#rolls{display:none}
+  #turns{left:12px;right:12px;top:auto;bottom:96px;max-width:calc(100% - 24px)}
+  .fighting #rolls{bottom:166px}
+  #rolls.open #roll-log{max-height:96px}
+  .fighting:has(#rolls.open) #turns{display:none}
+  .fighting #rolls.open{bottom:100px}
+  .fighting #requests{top:180px}
   #kinds{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}
 }
-@media(max-width:600px){#corner{top:102px}#requests{top:220px}}
-@media(min-width:1081px) and (max-width:1420px){header{width:calc(100% - 780px)}#map-name{font-size:32px}}
+@media(max-width:600px){#corner{top:102px}#requests{top:220px}#turns>b{font-size:18px}#turns{gap:8px;padding-left:10px}}
+@media(min-width:1081px) and (max-width:1420px){header{width:calc(100% - 940px)}#map-name{font-size:32px}#hint{font-size:16px;line-height:1.25}.side-open #corner{left:416px}.side-open #toast{left:416px;transform:none;max-width:calc(100% - 416px - 294px)}.side-open.fighting #turns{top:180px}[data-mode=playing] header{width:calc(100% - 720px)}[data-mode=playing].side-open #turns{top:128px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
