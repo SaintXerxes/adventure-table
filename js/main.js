@@ -42,13 +42,17 @@ function toast(text, ms = 3200) {
   toastTimer = setTimeout(() => $('toast').classList.remove('on'), ms);
 }
 
+const prefs = { lite: false };
+try { prefs.lite = localStorage.getItem('simple-graphics') === '1'; } catch { /* use the full picture */ }
+
 let table;
 try {
   table = new Table($('canvas'), {
     select, drag: showDistance,
     move: moveFigure, canMove: id => !together.isPlayer() || together.owns(store.figure(id)),
     paint, paintEnd: () => store.commit(),
-  });
+    struggling: () => toast('This runs slowly here. "Simple graphics" in the panel makes it faster.', 9000),
+  }, prefs.lite);
 } catch (err) {
   $('loading').textContent = 'This browser cannot show 3D. Try a current Chrome, Edge or Firefox.';
   throw err;
@@ -173,6 +177,11 @@ $('fig-hidden').onchange = e => store.update(() => {
 }, 'figures');
 $('fig-copy').onclick = () => { const f = store.figure(selected); if (f) addFigure(f.kind, f); };
 $('fig-remove').onclick = () => removeFigure(selected);
+$('lite').checked = prefs.lite;
+$('lite').onchange = e => {
+  table.setLite(e.target.checked);
+  try { localStorage.setItem('simple-graphics', e.target.checked ? '1' : '0'); } catch { /* only for now */ }
+};
 $('show-names').onchange = e => { table.names = e.target.checked; };
 
 function drawPanel() {

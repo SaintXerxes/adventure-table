@@ -2,120 +2,96 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { buildFigure, part, box, cyl, cone, ball } from './figures.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { buildFigure, animateFigure, reflections, part, box, cyl, cone, ball, ring, lathe } from './figures.js';
+import { noise, setTime, flameMaterial, flameShape, flicker, rippleTexture, waterMask, waterMaterial, paintTexture, speckle, slabs, planks, bricks } from './effects.js';
+import { Room, tableProps } from './room.js';
 import { TILES, distanceFeet, heightAt } from './state.js';
 
+// How each mood lights the map. The room around it has its own light.
 const LOOKS = {
-  day:     { sky: '#9db9c4', fog: 0.010, sun: '#fff0d2', sunPower: 3.3, sunAt: [-14, 24, 12], top: '#cfe3f2', low: '#7a6a4c', fill: 1.35, torch: 5,  mote: '#fff6d8', motes: 0.35 },
-  dusk:    { sky: '#53303a', fog: 0.017, sun: '#ff9c5e', sunPower: 2.7, sunAt: [-20, 11, 9],  top: '#a77fa0', low: '#4a2c2a', fill: 1.15, torch: 15, mote: '#ffd98a', motes: 0.9 },
-  night:   { sky: '#0e1720', fog: 0.022, sun: '#9dbcf0', sunPower: 1.25, sunAt: [12, 20, -10], top: '#41597c', low: '#141a1e', fill: 0.85, torch: 20, mote: '#c9ff8a', motes: 1 },
-  dungeon: { sky: '#0a0809', fog: 0.034, sun: '#c7b2a0', sunPower: 0.45, sunAt: [5, 22, 7],   top: '#5a4a46', low: '#171113', fill: 0.6, torch: 27, mote: '#ff9b4a', motes: 0.8 },
+  day:     { sky: '#9db9c4', sun: '#fff0d2', sunPower: 3.1,  sunAt: [-14, 24, 12],  top: '#cfe3f2', low: '#7a6a4c', fill: 1.1,  env: 0.45, torch: 4,  hearth: 24, mote: '#fff6d8', motes: 0.35 },
+  dusk:    { sky: '#53303a', sun: '#ffa468', sunPower: 2.5,  sunAt: [-20, 12, 9],   top: '#a78aa8', low: '#4a2f2a', fill: 0.95, env: 0.26, torch: 14, hearth: 42, mote: '#ffd98a', motes: 0.9 },
+  night:   { sky: '#0e1720', sun: '#9dbcf0', sunPower: 1.35, sunAt: [12, 20, -10],  top: '#4b658c', low: '#151b20', fill: 0.8,  env: 0.14, torch: 20, hearth: 40, mote: '#c9ff8a', motes: 1 },
+  dungeon: { sky: '#0a0809', sun: '#c7b2a0', sunPower: 0.4,  sunAt: [5, 22, 7],     top: '#5a4a46', low: '#171113', fill: 0.5,  env: 0.09, torch: 26, hearth: 30, mote: '#ff9b4a', motes: 0.8 },
 };
-const LIGHTS = 8;
+const LIGHTS = 6, EDGE = 5.8; // EDGE: bare table around the map
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
-// Steady pseudo-random number per cell, so that a tree keeps its shape.
-const noise = (x, y, n = 0) => {
-  const s = Math.sin(x * 127.1 + y * 311.7 + n * 74.7) * 43758.5453;
-  return s - Math.floor(s);
-};
-
-function paintTexture(size, draw, repeatPerCell) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  let seed = 7;
-  draw(c.getContext('2d'), size, () => (seed = (seed * 16807) % 2147483647) / 2147483647);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
-  t.userData = { perCell: repeatPerCell };
-  return t;
-}
-function speckle(g, s, rnd, base, colors, count, min, max) {
-  g.fillStyle = base; g.fillRect(0, 0, s, s);
-  for (let i = 0; i < count; i++) {
-    const r = min + rnd() * (max - min), x = rnd() * s, y = rnd() * s;
-    g.fillStyle = colors[Math.floor(rnd() * colors.length)];
-    g.globalAlpha = 0.12 + rnd() * 0.3;
-    // Drawn on both sides of an edge so that the tiles join without a seam.
-    for (const dx of [0, -s, s]) for (const dy of [0, -s, s]) {
-      if (x + dx < -r || x + dx > s + r || y + dy < -r || y + dy > s + r) continue;
-      g.beginPath(); g.ellipse(x + dx, y + dy, r, r * 0.6, i, 0, 7); g.fill();
-    }
-  }
-  g.globalAlpha = 1;
-}
-function slabs(g, s, rnd, n, tones, joint) {
-  const u = s / n;
-  g.fillStyle = joint; g.fillRect(0, 0, s, s);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    g.fillStyle = tones[Math.floor(rnd() * tones.length)];
-    g.beginPath(); g.roundRect(x * u + 3, y * u + 3, u - 6, u - 6, 7); g.fill();
-    for (let i = 0; i < 26; i++) {
-      g.fillStyle = rnd() > 0.5 ? '#ffffff' : '#000000'; g.globalAlpha = rnd() * 0.09;
-      g.beginPath(); g.arc(x * u + 8 + rnd() * (u - 16), y * u + 8 + rnd() * (u - 16), 1 + rnd() * 5, 0, 7); g.fill();
-    }
-    g.globalAlpha = 1;
-  }
-}
-const planks = (g, s, rnd, tones) => {
-  for (let i = 0; i < 8; i++) {
-    g.fillStyle = tones[Math.floor(rnd() * tones.length)]; g.fillRect(0, i * s / 8, s, s / 8);
-    g.strokeStyle = '#000'; g.globalAlpha = 0.12;
-    for (let k = 0; k < 7; k++) {
-      const y = i * s / 8 + rnd() * s / 8;
-      g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(s / 3, y + 5, s / 1.5, y - 5, s, y); g.stroke();
-    }
-    g.globalAlpha = 0.55; g.fillStyle = '#120a07'; g.fillRect(0, i * s / 8, s, 3);
-    g.fillRect(rnd() * s, i * s / 8, 3, s / 8);
-    g.globalAlpha = 1;
-  }
-};
 const textures = {
-  grass: () => paintTexture(1024, (g, s, r) => speckle(g, s, r, '#66743a', ['#8a9148', '#4c5e2e', '#76803c', '#a19a55', '#3f5129'], 3400, 3, 22), 1 / 8),
-  sand: () => paintTexture(1024, (g, s, r) => speckle(g, s, r, '#c3a26b', ['#d9bd87', '#a98753', '#cfae76', '#8f7145'], 2400, 3, 26), 1 / 8),
-  snow: () => paintTexture(1024, (g, s, r) => speckle(g, s, r, '#dfe4e6', ['#ffffff', '#b9c6ce', '#eef2f2', '#a7b6c0'], 1500, 6, 40), 1 / 8),
-  stone: () => paintTexture(1024, (g, s, r) => slabs(g, s, r, 8, ['#76706b', '#817a72', '#6b6663', '#88807a'], '#3d3837'), 1 / 8),
-  wood: () => paintTexture(1024, (g, s, r) => planks(g, s, r, ['#80552f', '#8f6238', '#744a29', '#9a6b3f']), 1 / 4),
-  slab: () => paintTexture(256, (g, s, r) => slabs(g, s, r, 2, ['#8e867c', '#9b9287', '#837b73'], '#4a4341'), 1),
-  brick: () => paintTexture(512, (g, s, r) => {
-    g.fillStyle = '#413b3a'; g.fillRect(0, 0, s, s);
-    const rows = 5, h = s / rows;
-    for (let y = 0; y < rows; y++) for (let x = -1; x < 3; x++) {
-      const w = s / 2, ox = x * w + (y % 2) * w / 2;
-      const k = Math.floor(r() * 26); g.fillStyle = `rgb(${132 + k},${122 + k},${112 + k})`;
-      g.beginPath(); g.roundRect(ox + 4, y * h + 4, w - 8, h - 8, 10); g.fill();
-    }
-  }, 1),
+  grass: () => paintTexture(1024, 1024, (g, s, r) => {
+    speckle(g, s, r, '#5d6d35', ['#7d8a42', '#46592b', '#6d7a38', '#8f8f4d', '#3b4d27'], 2600, 4, 30);
+    for (let i = 0; i < 5200; i++) { const x = r() * s, y = r() * s; g.globalAlpha = 0.2 + r() * 0.35; g.strokeStyle = ['#97a455', '#41552a', '#7c8c40', '#b0a65c'][Math.floor(r() * 4)]; g.lineWidth = 1 + r(); g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 7, y - 4 - r() * 9); g.stroke(); }
+    g.globalAlpha = 1;
+  }, 1 / 8),
+  sand: () => paintTexture(1024, 1024, (g, s, r) => speckle(g, s, r, '#c3a26b', ['#d9bd87', '#a98753', '#cfae76', '#8f7145'], 2400, 3, 26), 1 / 8),
+  snow: () => paintTexture(1024, 1024, (g, s, r) => speckle(g, s, r, '#dfe4e6', ['#ffffff', '#b9c6ce', '#eef2f2', '#a7b6c0'], 1500, 6, 40), 1 / 8),
+  stone: () => paintTexture(1024, 1024, (g, s, r) => slabs(g, s, r, 8, ['#76706b', '#817a72', '#6b6663', '#88807a'], '#37322f'), 1 / 8),
+  wood: () => paintTexture(1024, 1024, (g, s, r) => planks(g, s, r, ['#80552f', '#8f6238', '#744a29', '#9a6b3f']), 1 / 4),
+  desk: () => paintTexture(1024, 1024, (g, s, r) => planks(g, s, r, ['#6e4226', '#7a4b2c', '#633a21', '#83512f'], 5), 1 / 12),
+  slab: () => paintTexture(512, 512, (g, s, r) => slabs(g, s, r, 2, ['#8e867c', '#9b9287', '#837b73'], '#3f3836'), 1),
+  brick: () => paintTexture(512, 512, (g, s, r) => bricks(g, s, r), 1),
+  cap: () => paintTexture(512, 512, (g, s, r) => slabs(g, s, r, 1, ['#8f867b'], '#4a4240'), 1),
 };
 const cache = {};
 const texture = name => (cache[name] ??= textures[name]());
 
-const solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
-const W = '#66492f', W2 = '#7d5d3c', IRON = '#35302f';
+const solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
+const W = '#66492f', W2 = '#7d5d3c', IRON = '#4a4649';
+
+// A leafy ball: bumpy, darker below, lighter on top.
+function leaves(r, at, low, high, seed, squash = 0.86) {
+  const g = part(new THREE.IcosahedronGeometry(r, 4), '#ffffff', at, [], [1, squash, 1]), p = g.attributes.position, c = g.attributes.color;
+  const a = new THREE.Color(low), b = new THREE.Color(high), mix = new THREE.Color(), v = new THREE.Vector3(), o = new THREE.Vector3(...at);
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).sub(o);
+    const n = Math.sin(v.x * 17 + seed) * Math.sin(v.y * 19 + seed * 2) * Math.sin(v.z * 18 + seed * 3) + 0.5 * Math.sin(v.x * 31 + v.z * 27 + seed);
+    const up = v.y / r;
+    v.multiplyScalar(1 + n * 0.1).add(o); p.setXYZ(i, v.x, v.y, v.z);
+    mix.copy(a).lerp(b, THREE.MathUtils.clamp(0.45 + up * 0.5 + n * 0.3, 0, 1)).toArray(c.array, i * 3);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+const bumpy = (r, color, at, rot, scale, seed) => {
+  const g = new THREE.IcosahedronGeometry(r, 3), p = g.attributes.position, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); v.multiplyScalar(1 + 0.09 * Math.sin(v.x * 15 + seed) + 0.08 * Math.sin(v.y * 17 + v.z * 13 + seed)); p.setXYZ(i, Math.round(v.x * 16) / 16 * 0.5 + v.x * 0.5, Math.round(v.y * 14) / 14 * 0.6 + v.y * 0.4, v.z); }
+  g.computeVertexNormals();
+  return part(g, color, at, rot, scale);
+};
 const models = {
   door: () => [
-    part(box(0.12, 1.25, 0.3), W, [-0.44, 0.625, 0]), part(box(0.12, 1.25, 0.3), W, [0.44, 0.625, 0]), part(box(1, 0.14, 0.32), W, [0, 1.24, 0]),
-    ...[-0.28, -0.09, 0.1, 0.28].map((x, i) => part(box(0.185, 1.14, 0.09), i % 2 ? W2 : '#744a29', [x, 0.6, 0])),
-    part(box(0.74, 0.07, 0.12), IRON, [0, 0.3, 0]), part(box(0.74, 0.07, 0.12), IRON, [0, 0.92, 0]), part(ball(0.05), '#c79a3b', [0.27, 0.62, 0.08]),
-    part(ball(0.05), '#c79a3b', [0.27, 0.62, -0.08])],
+    part(box(0.13, 1.3, 0.34), W, [-0.435, 0.65, 0]), part(box(0.13, 1.3, 0.34), W, [0.435, 0.65, 0]), part(box(1, 0.17, 0.38), W, [0, 1.26, 0]),
+    ...[-0.29, -0.145, 0, 0.145, 0.29].map((x, i) => part(box(0.138, 1.15, 0.08), i % 2 ? W2 : '#744f2f', [x, 0.6, 0])),
+    ...[0.28, 0.92].flatMap(y => [part(box(0.7, 0.07, 0.11), IRON, [0, y, 0]), ...[-0.29, 0, 0.29].flatMap(x => [-1, 1].map(s => part(ball(0.022), '#8c8488', [x, y, s * 0.058])))]),
+    ...[-1, 1].map(s => part(ring(0.055, 0.014), '#c79a3b', [0.26, 0.58, s * 0.066]))],
   bridge: () => [
-    ...[-0.4, -0.2, 0, 0.2, 0.4].map((x, i) => part(box(0.18, 0.06, 1), i % 2 ? W : W2, [x, 0.11, 0])),
-    part(box(1, 0.05, 0.08), '#4b3020', [0, 0.06, -0.3]), part(box(1, 0.05, 0.08), '#4b3020', [0, 0.06, 0.3])],
+    ...[-0.417, -0.25, -0.083, 0.083, 0.25, 0.417].map((x, i) => part(box(0.152, 0.05, 1 - (i % 3) * 0.02), ['#7d5d3c', '#6d4f33', '#8a6844'][i % 3], [x, 0.115 + (i % 2) * 0.008, 0])),
+    part(box(1, 0.06, 0.09), '#4b3423', [0, 0.06, -0.32]), part(box(1, 0.06, 0.09), '#4b3423', [0, 0.06, 0.32])],
   tree: () => [
-    part(cyl(0.07, 0.13, 0.7, 7), '#5a3d28', [0, 0.35, 0]),
-    part(ball(0.46), '#4f6b33', [0, 0.95, 0], [0.3, 0.2, 0], [1, 0.85, 1]), part(ball(0.34), '#6a8239', [0.2, 1.25, 0.1], [0, 1, 0]), part(ball(0.3), '#5b7535', [-0.22, 1.18, -0.1], [1, 0, 0])],
-  rock: () => [
-    part(ball(0.34), '#827b75', [0, 0.16, 0], [0.4, 0.3, 0], [1.15, 0.8, 0.95]), part(ball(0.18), '#6f6965', [0.27, 0.09, 0.2], [1, 0, 1])],
+    part(lathe([[0.17, 0], [0.1, 0.12], [0.075, 0.4], [0.06, 0.8]]), '#5d432e'), part(cyl(0.025, 0.04, 0.35, 7), '#5d432e', [0.12, 0.7, 0.02], [0, 0, -0.8]),
+    leaves(0.43, [0, 1.0, 0], '#2d4420', '#7d9440', 1), leaves(0.3, [0.27, 0.86, 0.12], '#2d4420', '#74893c', 2), leaves(0.29, [-0.25, 0.9, -0.1], '#2a411f', '#6d8439', 3), leaves(0.27, [0.02, 1.34, 0.04], '#425c28', '#93a54c', 4), leaves(0.24, [-0.08, 0.84, 0.28], '#2d4420', '#74893c', 5)],
+  pine: () => [
+    part(cyl(0.05, 0.1, 0.5, 8), '#553b28', [0, 0.25, 0]),
+    ...[[0.44, 0.62, 0.32], [0.36, 0.55, 0.68], [0.27, 0.5, 1.02], [0.17, 0.42, 1.36]].map(([r, h, y], i) => {
+      const g = part(lathe([[0, h], [r * 0.35, h * 0.55], [r, 0], [r * 0.55, 0.06], [0, 0.1]]), '#ffffff', [0, y, 0]), p = g.attributes.position, c = g.attributes.color, a = new THREE.Color('#1c3420'), b = new THREE.Color('#5a7a42'), m = new THREE.Color();
+      for (let k = 0; k < p.count; k++) { const an = Math.atan2(p.getZ(k), p.getX(k)), d = Math.hypot(p.getX(k), p.getZ(k)) / r, q = 1 + Math.sin(an * 9 + i) * 0.13 * d; p.setXYZ(k, p.getX(k) * q, p.getY(k) - d * d * 0.05 + Math.sin(an * 9 + i) * 0.03 * d, p.getZ(k) * q); m.copy(a).lerp(b, d * 0.75 + i * 0.07).toArray(c.array, k * 3); }
+      g.computeVertexNormals();
+      return g;
+    })],
+  rock: () => [bumpy(0.34, '#8b847c', [0, 0.15, 0], [0.4, 0.3, 0], [1.15, 0.85, 0.95], 1), bumpy(0.19, '#7a746d', [0.29, 0.08, 0.2], [1, 0, 1], [1, 0.8, 1], 2), bumpy(0.12, '#948c84', [-0.26, 0.05, 0.25], [0, 1, 0], [1, 0.8, 1], 3), leaves(0.1, [0.05, 0.36, 0.02], '#44562a', '#6f7f3b', 2, 0.35)],
   crate: () => [
-    part(box(0.62, 0.56, 0.62), W2, [0, 0.31, 0]),
-    ...[-0.29, 0.29].flatMap(a => [-0.29, 0.29].map(b => part(box(0.09, 0.6, 0.09), '#5a3a22', [a, 0.31, b]))),
-    ...[0.05, 0.57].flatMap(y => [-0.29, 0.29].flatMap(a => [part(box(0.6, 0.08, 0.08), '#5a3a22', [0, y, a]), part(box(0.08, 0.08, 0.6), '#5a3a22', [a, y, 0])]))],
+    part(box(0.6, 0.54, 0.6), '#8a6540', [0, 0.31, 0]), ...[-0.2, 0, 0.2].flatMap(x => [part(box(0.012, 0.52, 0.612), '#4b3322', [x + 0.1, 0.31, 0]), part(box(0.612, 0.52, 0.012), '#4b3322', [0, 0.31, x + 0.1])]),
+    ...[-0.29, 0.29].flatMap(a => [-0.29, 0.29].map(b => part(box(0.1, 0.62, 0.1), W, [a, 0.31, b]))),
+    ...[0.05, 0.57].flatMap(y => [-0.29, 0.29].flatMap(a => [part(box(0.6, 0.09, 0.09), W, [0, y, a]), part(box(0.09, 0.09, 0.6), W, [a, y, 0])])), ...[-1, 1].map(s => part(box(0.07, 0.68, 0.03), W, [0, 0.31, s * 0.305], [0, 0, s * 0.8]))],
   torch: () => [
-    part(cyl(0.16, 0.2, 0.08, 8), '#5f5955', [0, 0.04, 0]), part(cyl(0.035, 0.05, 0.86, 7), W, [0, 0.45, 0]),
-    part(cyl(0.12, 0.05, 0.16, 8), IRON, [0, 0.9, 0])],
+    part(lathe([[0, 0], [0.2, 0], [0.18, 0.07], [0.08, 0.1], [0, 0.1]]), '#6b645f'), part(cyl(0.032, 0.045, 0.82, 9), W, [0, 0.45, 0]),
+    part(lathe([[0.03, 0.8], [0.06, 0.86], [0.13, 0.99], [0.115, 0.99], [0.05, 0.88]]), IRON), part(ring(0.128, 0.014), IRON, [0, 0.99, 0], [Math.PI / 2, 0, 0]), part(ball(0.09), '#2a1b16', [0, 0.95, 0])],
 };
+const TALL_PINE = (x, y) => noise(x, y, 11) > 0.58;
 
 function nameTag(text) {
   const c = document.createElement('canvas'), g = c.getContext('2d'), font = '700 40px "Alegreya Sans", sans-serif';
@@ -134,9 +110,9 @@ function nameTag(text) {
 
 export class Table {
   // on: { select(id), move(id, x, y), paint(x, y, first), paintEnd(), drag(info|null), canMove(id) }
-  constructor(canvas, on) {
+  constructor(canvas, on, lite = false) {
     this.canvas = canvas; this.on = on;
-    this.tool = 'move'; this.selected = null; this.names = true; this.others = new Map();
+    this.tool = 'move'; this.selected = null; this.names = true; this.lite = lite; this.others = new Map();
     this.figures = new Map();
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -145,7 +121,8 @@ export class Table {
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.12;
     this.world = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 260);
+    this.world.environment = reflections(r);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.4, 700);
 
     canvas.addEventListener('pointerdown', e => this.down(e));
     canvas.addEventListener('pointermove', e => this.moved(e));
@@ -154,7 +131,7 @@ export class Table {
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     const c = this.controls = new OrbitControls(this.camera, canvas);
     c.enableDamping = !still.matches; c.dampingFactor = 0.09;
-    c.maxPolarAngle = 1.42; c.minDistance = 3; c.maxDistance = 85;
+    c.maxPolarAngle = 1.4; c.minDistance = 3;
     c.zoomToCursor = true; c.screenSpacePanning = false;
 
     this.sun = new THREE.DirectionalLight();
@@ -162,7 +139,8 @@ export class Table {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03;
     this.sky = new THREE.HemisphereLight();
-    this.world.add(this.sun, this.sun.target, this.sky);
+    this.hearth = new THREE.PointLight('#ff8a40', 0, 0, 1.1); // the fireplace, shining on the map
+    this.world.add(this.sun, this.sun.target, this.sky, this.hearth);
     this.lamps = Array.from({ length: LIGHTS }, () => {
       const l = new THREE.PointLight('#ff9440', 0, 9, 1.6);
       this.world.add(l);
@@ -171,7 +149,7 @@ export class Table {
     this.terrain = new THREE.Group();
     this.board = new THREE.Group();
     this.world.add(this.board, this.terrain);
-    this.makeMarkers(); this.makeMotes();
+    this.makeMarkers(); this.makeMotes(); this.makeScreen();
     this.ray = new THREE.Raycaster();
     this.time = 0; this.lastFrame = performance.now();
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
@@ -185,8 +163,48 @@ export class Table {
     const { clientWidth: w, clientHeight: h } = this.canvas.parentElement;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
+    this.screen?.setPixelRatio(this.renderer.getPixelRatio());
+    this.screen?.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  // The full picture: room, map, a soft glow around fire, then colours for the screen.
+  makeScreen() {
+    if (this.lite) return;
+    this.room ??= new Room();
+    const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
+    this.screen = new EffectComposer(this.renderer, target);
+    const map = new RenderPass(this.world, this.camera);
+    map.clear = false;
+    this.screen.addPass(new RenderPass(this.room.scene, this.camera));
+    this.screen.addPass(map);
+    this.screen.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.55, 1));
+    this.screen.addPass(new OutputPass());
+  }
+
+  // Simple graphics for slow computers: only the map, no room and no glow.
+  setLite(lite) {
+    this.lite = lite;
+    this.screen?.dispose(); this.screen = null;
+    this.makeScreen();
+    this.sun.shadow.mapSize.setScalar(lite ? 1024 : 2048);
+    this.sun.shadow.map?.dispose(); this.sun.shadow.map = null;
+    this.resize();
+    if (this.scene) this.show(this.scene);
+  }
+
+  // Lowers the sharpness step by step when the computer cannot keep up.
+  keepSmooth(ms) {
+    if (document.hidden || ms > 1000) { this.slow = null; return; }
+    const s = this.slow ??= { time: 0, frames: 0 };
+    s.time += ms; s.frames++;
+    if (s.time < 2500) return;
+    const average = s.time / s.frames, ratio = this.renderer.getPixelRatio();
+    this.slow = null;
+    if (average < 30) return;
+    if (ratio > 0.8) { this.renderer.setPixelRatio(Math.max(0.75, ratio * 0.8)); this.resize(); }
+    else if (average > 60 && !this.lite && !this.told) { this.told = true; this.on.struggling(); }
   }
 
   makeMarkers() {
@@ -257,37 +275,53 @@ export class Table {
       map = texture(ground === 'image' ? 'stone' : ground);
       map.repeat.set(w * map.userData.perCell, h * map.userData.perCell);
     }
-    add(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, roughness: 0.95 }), 0, 0, 0).rotation.x = -Math.PI / 2;
-    // The wooden frame around the map, and the tabletop it lies on.
-    const oak = () => new THREE.MeshStandardMaterial({ color: '#5b4430', roughness: 0.45 });
+    add(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, bumpMap: ground === 'image' ? null : map, bumpScale: 1.5, roughness: ground === 'wood' ? 0.6 : 0.95 }), 0, 0, 0).rotation.x = -Math.PI / 2;
+    // The wooden frame around the map, and the table it lies on.
+    const oak = new THREE.MeshStandardMaterial({ map: texture('desk').clone(), color: '#8a6650', roughness: 0.4, envMapIntensity: 0.8 });
+    oak.map.repeat.set(1, 0.12);
     for (const s of [-1, 1]) {
-      add(box(w + 1, 0.42, 0.5), oak(), 0, -0.04, s * (h / 2 + 0.25)).castShadow = true;
-      add(box(0.5, 0.42, h), oak(), s * (w / 2 + 0.25), -0.04, 0).castShadow = true;
-      for (const t of [-1, 1]) add(cyl(0.2, 0.24, 0.12, 20), new THREE.MeshStandardMaterial({ color: '#b58a45', roughness: 0.3, metalness: 0.75 }), s * (w / 2 + 0.25), 0.22, t * (h / 2 + 0.25));
+      add(box(w + 1, 0.42, 0.5), oak, 0, -0.04, s * (h / 2 + 0.25)).castShadow = true;
+      add(box(0.5, 0.42, h), oak, s * (w / 2 + 0.25), -0.04, 0).castShadow = true;
+      for (const t of [-1, 1]) add(lathe([[0, 0.12], [0.1, 0.12], [0.16, 0.07], [0.24, 0.05], [0.26, 0], [0, 0]]), new THREE.MeshStandardMaterial({ color: '#c79a4d', roughness: 0.25, metalness: 0.85, envMapIntensity: 1.6 }), s * (w / 2 + 0.25), 0.17, t * (h / 2 + 0.25)).castShadow = true;
     }
-    const desk = texture('wood').clone(); desk.repeat.set(9, 9);
-    const deskMat = new THREE.MeshStandardMaterial({ map: desk, color: '#6b5a4c', roughness: 0.55 });
-    const top = add(new THREE.CircleGeometry(Math.max(w, h) * 3.2, 64), deskMat, 0, -0.26, 0);
-    top.rotation.x = -Math.PI / 2;
+    const W2 = w / 2 + EDGE, H2 = h / 2 + EDGE, r = 1.6, shape = new THREE.Shape();
+    shape.moveTo(-W2 + r, -H2); shape.lineTo(W2 - r, -H2); shape.quadraticCurveTo(W2, -H2, W2, -H2 + r); shape.lineTo(W2, H2 - r); shape.quadraticCurveTo(W2, H2, W2 - r, H2);
+    shape.lineTo(-W2 + r, H2); shape.quadraticCurveTo(-W2, H2, -W2, H2 - r); shape.lineTo(-W2, -H2 + r); shape.quadraticCurveTo(-W2, -H2, -W2 + r, -H2);
+    const desk = texture('desk'); desk.repeat.setScalar(desk.userData.perCell);
+    const top = add(new THREE.ExtrudeGeometry(shape, { depth: 0.9, bevelSize: 0.22, bevelThickness: 0.22, bevelSegments: 4, curveSegments: 8 }), new THREE.MeshStandardMaterial({ map: desk, bumpMap: desk, bumpScale: 1.2, roughness: 0.56, envMapIntensity: 0.7 }), 0, -0.26 - 1.12, 0);
+    top.rotation.x = -Math.PI / 2; top.castShadow = true;
+    const props = tableProps(w, h), things = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+    const shiny = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.85, envMapIntensity: 1.5 });
+    for (const [parts, mat] of [[props.p, things], [props.metal, shiny]]) add(mergeGeometries(parts), mat, 0, -0.26, 0).castShadow = true;
+    const fires = new THREE.InstancedMesh(flameShape(), flameMaterial(0.8), props.flames.length), at = new THREE.Matrix4();
+    props.flames.forEach(([x, y, z], i) => fires.setMatrixAt(i, at.makeScale(0.45, 0.85, 1).setPosition(x, y - 0.3, z)));
+    fires.frustumCulled = false; fires.userData.own = true; fires.renderOrder = 5;
+    g.add(fires);
+    this.roomScale = Math.max(w / 24, h / 18, 0.6);
+    this.room?.fit(this.roomScale, W2 * 2, H2 * 2, -0.26);
+    this.controls.maxDistance = 47 * this.roomScale;
+    this.hearth.position.set(5, 4 * this.roomScale, -H2 - 7 * this.roomScale);
     if (grid) {
       const p = [];
       for (let x = 0; x <= w; x++) p.push(x - w / 2, 0, -h / 2, x - w / 2, 0, h / 2);
       for (let y = 0; y <= h; y++) p.push(-w / 2, 0, y - h / 2, w / 2, 0, y - h / 2);
       const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-      const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: '#170f0c', transparent: true, opacity: 0.34 }));
+      const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: '#170f0c', transparent: true, opacity: 0.26 }));
       lines.position.y = 0.062; lines.userData.own = true;
       g.add(lines);
     }
-    const reach = Math.hypot(w, h) / 2 + 2, cam = this.sun.shadow.camera;
-    cam.left = cam.bottom = -reach; cam.right = cam.top = reach; cam.near = 1; cam.far = 130;
+    const reach = Math.hypot(w, h) / 2 + EDGE, cam = this.sun.shadow.camera;
+    cam.left = cam.bottom = -reach; cam.right = cam.top = reach; cam.near = 1; cam.far = 60 * Math.max(1, this.roomScale) + reach;
     cam.updateProjectionMatrix();
   }
 
   applyMood() {
     const m = LOOKS[this.scene.mood];
     const scale = Math.max(1, Math.max(this.scene.w, this.scene.h) / 24);
-    this.world.background = new THREE.Color(m.sky);
-    this.world.fog = new THREE.FogExp2(m.sky, m.fog / scale);
+    this.world.background = this.lite ? new THREE.Color(m.sky) : null;
+    this.world.environmentIntensity = m.env;
+    this.room?.setMood(this.scene.mood);
+    this.hearthPower = this.lite ? 0 : m.hearth * scale ** 1.1;
     this.sun.color.set(m.sun); this.sun.intensity = m.sunPower;
     this.sun.position.set(...m.sunAt).multiplyScalar(1.4 * scale);
     this.sky.color.set(m.top); this.sky.groundColor.set(m.low); this.sky.intensity = m.fill;
@@ -322,17 +356,24 @@ export class Table {
       return mesh;
     };
     const mats = this.mats ??= {
-      floor: new THREE.MeshStandardMaterial({ map: texture('slab'), roughness: 0.9 }),
-      wall: new THREE.MeshStandardMaterial({ map: texture('brick'), roughness: 0.95 }),
-      water: new THREE.MeshStandardMaterial({ color: '#2f7f86', roughness: 0.16, metalness: 0.1, emissive: '#0f5560', emissiveIntensity: 0.55 }),
-      flame: new THREE.MeshBasicMaterial({ color: '#ffb84d', toneMapped: false, fog: false }),
+      floor: new THREE.MeshStandardMaterial({ map: texture('slab'), bumpMap: texture('slab'), bumpScale: 2, roughness: 0.82 }),
+      wall: new THREE.MeshStandardMaterial({ map: texture('brick'), bumpMap: texture('brick'), bumpScale: 3, roughness: 0.92 }),
+      cap: new THREE.MeshStandardMaterial({ map: texture('cap'), bumpMap: texture('cap'), bumpScale: 2, roughness: 0.92 }),
+      ripples: rippleTexture(),
+      flame: flameMaterial(),
     };
+    const sides = [mats.wall, mats.wall, mats.cap, mats.cap, mats.wall, mats.wall];
     if (by.floor) place(by.floor, box(1, 0.05, 1), mats.floor, () => ({ y: 0.025 }), false);
-    if (by.raised) place(by.raised, box(1, 0.5, 1), mats.floor, () => ({ y: 0.25 }));
-    if (by.wall) place(by.wall, box(1, 1.3, 1), mats.wall, () => ({ y: 0.65 }));
-    const wet = [...(by.water ?? []), ...(by.bridge ?? [])];
-    this.water = wet.length ? place(wet, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.water, () => ({ y: 0.035 }), false) : null;
+    if (by.raised) place(by.raised, box(1, 0.5, 1), sides, () => ({ y: 0.25 })).userData.blocks = true;
+    if (by.wall) place(by.wall, box(1, 1.3, 1), sides, () => ({ y: 0.65 })).userData.blocks = true;
     const wetAt = (x, y) => ['water', 'bridge'].includes(at(x, y));
+    this.water?.alphaMap.dispose(); this.water?.normalMap.dispose(); this.water?.dispose(); this.water = null;
+    if (by.water || by.bridge) {
+      this.water = waterMaterial(waterMask(w, h, wetAt), mats.ripples, w, h);
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(w, h).rotateX(-Math.PI / 2), this.water);
+      sheet.position.y = 0.03; sheet.receiveShadow = true;
+      g.add(sheet);
+    }
     const fits = {
       door: (x, y) => ({ turn: ['wall', 'door'].includes(at(x, y - 1)) && ['wall', 'door'].includes(at(x, y + 1)) ? Math.PI / 2 : 0 }),
       // Planks lie across the way you walk, which is from bank to bank.
@@ -342,14 +383,49 @@ export class Table {
       crate: (x, y) => ({ turn: (noise(x, y) - 0.5) * 0.7 }),
       torch: () => ({}),
     };
-    for (const type in models) if (by[type]) {
+    if (by.tree) { by.pine = by.tree.filter(c => TALL_PINE(...c)); by.tree = by.tree.filter(c => !TALL_PINE(...c)); }
+    fits.pine = (x, y) => ({ turn: noise(x, y) * 6.3, s: 0.9 + noise(x, y, 2) * 0.35, sy: 0.9 + noise(x, y, 3) * 0.4 });
+    if (this.scene.ground === 'grass') this.growGrass(at);
+    for (const type in models) if (by[type]?.length) {
       const parts = models[type]();
       place(by[type], mergeGeometries(parts), solid, fits[type]);
     }
     if (by.torch) {
-      this.flames = place(by.torch, cone(0.11, 0.36, 7), mats.flame, () => ({ y: 1.1 }), false);
+      const fire = new THREE.InstancedMesh(flameShape(), mats.flame, by.torch.length);
+      by.torch.forEach(([x, y], i) => fire.setMatrixAt(i, m.makeScale(0.5, 0.78, 1).setPosition(x + 0.5 - w / 2, 0.9, y + 0.5 - h / 2)));
+      fire.frustumCulled = false; fire.renderOrder = 5;
+      g.add(fire);
       this.torches = by.torch.map(([x, y]) => new THREE.Vector3(x + 0.5 - w / 2, 1.35, y + 0.5 - h / 2));
-    } else this.flames = null;
+    }
+  }
+
+  // Tufts and a few flowers on the bare squares of a meadow.
+  growGrass(at) {
+    const { w, h } = this.scene, tufts = [], flowers = [];
+    const per = Math.min(5, 2600 / (w * h));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (at(x, y) && at(x, y) !== 'tree') continue;
+      for (let i = 0; i < per; i++) {
+        const q = [x + noise(x, y, i + 20), y + noise(x, y, i + 40), noise(x, y, i + 60)];
+        // Keep clear of the water's edge.
+        if ([[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].some(([a, b]) => ['water', 'bridge', 'floor'].includes(at(Math.floor(q[0] + a), Math.floor(q[1] + b))))) continue;
+        (q[2] > 0.93 ? flowers : tufts).push(q);
+      }
+    }
+    const blade = (a, l, h2) => part(new THREE.ConeGeometry(0.016, h2, 3), '#ffffff', [Math.cos(a) * l, h2 / 2 - 0.01, Math.sin(a) * l], [Math.sin(a) * 0.35, 0, -Math.cos(a) * 0.35]);
+    const m = new THREE.Matrix4(), c = new THREE.Color();
+    const plant = (list, geo, color) => {
+      if (!list.length) return;
+      const mesh = new THREE.InstancedMesh(geo, solid, list.length);
+      list.forEach(([x, y, v], i) => {
+        m.makeRotationY(v * 40).scale(new THREE.Vector3().setScalar(0.7 + v * 0.7)).setPosition(x - w / 2, 0, y - h / 2);
+        mesh.setMatrixAt(i, m); mesh.setColorAt(i, color(v, c));
+      });
+      mesh.receiveShadow = true;
+      this.terrain.add(mesh);
+    };
+    plant(tufts, mergeGeometries([0, 1.3, 2.5, 3.8, 5.1].map((a, i) => blade(a, 0.035 + (i % 2) * 0.02, 0.13 + (i % 3) * 0.045))), (v, k) => k.set('#5f7a34').lerp(new THREE.Color('#a3a552'), v * 0.8));
+    plant(flowers, mergeGeometries([part(cyl(0.007, 0.007, 0.14, 4), '#4c6a2c', [0, 0.07, 0]), ...[0, 1, 2, 3, 4].map(i => part(ball(0.022, 1), '#ffffff', [Math.cos(i * 1.257) * 0.026, 0.145, Math.sin(i * 1.257) * 0.026])), part(ball(0.017, 1), '#ffcf4a', [0, 0.152, 0])]), (v, k) => k.set(['#f3ead9', '#e9b8c4', '#c9b3ee'][Math.floor(v * 999) % 3]));
   }
 
   spot(f, x = f.x, y = f.y) {
@@ -375,6 +451,7 @@ export class Table {
       it.goal = this.spot(f);
       it.turn = f.dir * Math.PI / 180;
       it.model.scale.setScalar(f.size * 0.98);
+      it.away = it.model.position.distanceTo(it.goal);
       it.size = f.size;
       if (it.tagText !== f.name) {
         if (it.tag) { this.world.remove(it.tag); it.tag.material.map.dispose(); it.tag.material.dispose(); it.tag = null; }
@@ -423,9 +500,11 @@ export class Table {
     const models = [...this.figures.values()].map(i => i.model);
     const hit = this.ray.intersectObjects(models, true)[0];
     if (!hit) return null;
-    const wall = this.ray.intersectObjects(this.terrain.children, false)[0];
+    const wall = this.ray.intersectObjects(this.terrain.children.filter(m => m.userData.blocks), false)[0]; // grass is no obstacle
     if (wall && wall.distance < hit.distance - 0.05) return null;
-    return hit.object.parent.userData.id;
+    let part = hit.object; // a figure is made of many jointed parts
+    while (part && !part.userData.id) part = part.parent;
+    return part?.userData.id;
   }
 
   down(e) {
@@ -532,9 +611,10 @@ export class Table {
   view(kind = 'table') {
     const { w, h } = this.scene, a = this.camera.aspect;
     const size = Math.max(h, w / Math.max(a, 0.6)) * 0.98;
-    this.controls.target.set(0, 0, kind === 'top' ? 0 : h * 0.06);
-    if (kind === 'top') this.camera.position.set(0, size * 1.62, 0.01);
-    else this.camera.position.set(-size * 0.42, size * 0.8, size * 0.98);
+    this.controls.target.set(0, 0, kind === 'top' ? 0 : h * -0.06);
+    const far = this.controls.maxDistance / size;
+    if (kind === 'top') this.camera.position.set(0, size * Math.min(1.62, far), 0.01);
+    else this.camera.position.set(-0.24, 0.66, 1.14).normalize().multiplyScalar(size * Math.min(1.5, far)).add(this.controls.target);
     this.controls.update();
   }
 
@@ -550,13 +630,24 @@ export class Table {
   frame() {
     if (!this.scene) return;
     const now = performance.now(), dt = Math.min((now - this.lastFrame) / 1000, 0.05), calm = still.matches;
+    this.keepSmooth(now - this.lastFrame);
     this.lastFrame = now; this.time += dt;
     const t = calm ? 0 : this.time;
+    setTime(this.time * (calm ? 0 : 1));
     this.controls.update();
     const ease = calm ? 1 : 1 - Math.exp(-dt * 13);
     for (const [id, it] of this.figures) {
-      const held = this.drag?.id === id && this.drag.hold;
-      it.model.position.lerp(held || this.heldByOther(id, it) || it.goal, held ? Math.max(ease, 0.45) : ease);
+      const held = (this.drag?.id === id && this.drag.hold) || this.heldByOther(id, it), pos = it.model.position;
+      const from = pos.clone();
+      if (held) pos.lerp(held, Math.max(ease, 0.45));
+      else {
+        // Walk to the new spot at a steady pace; long ways are walked faster.
+        const gap = it.goal.clone().sub(pos), flat = Math.hypot(gap.x, gap.z), pace = Math.max(4.2, (it.away ?? 0) / 1.1) * dt;
+        if (calm || flat < 0.02) { pos.x = it.goal.x; pos.z = it.goal.z; } else { const k = Math.min(1, pace / flat); pos.x += gap.x * k; pos.z += gap.z * k; }
+        pos.y += gap.y * (calm ? 1 : 1 - Math.exp(-dt * 16));
+      }
+      const speed = dt && !held ? Math.hypot(pos.x - from.x, pos.z - from.z) / dt / it.size : 0;
+      if (!calm) animateFigure(it.model, this.time, dt, speed, held ? 1 : 0);
       let turn = (it.turn - it.model.rotation.y) % (Math.PI * 2);
       if (turn > Math.PI) turn -= Math.PI * 2; else if (turn < -Math.PI) turn += Math.PI * 2;
       it.model.rotation.y += turn * ease;
@@ -575,17 +666,16 @@ export class Table {
     const near = [...this.torches].sort((a, b) => a.distanceToSquared(this.controls.target) - b.distanceToSquared(this.controls.target));
     this.lamps.forEach((l, i) => {
       const at = near[i];
-      l.intensity = at ? this.torchPower * (0.88 + 0.08 * Math.sin(t * 9 + i * 2) + 0.06 * Math.sin(t * 23 + i)) : 0;
+      l.intensity = at ? this.torchPower * flicker(t, i * 2) : 0;
       if (at) l.position.copy(at);
     });
-    if (this.mats) {
-      this.mats.water.color.setHSL(0.51, 0.55, 0.22 + Math.sin(t * 0.8) * 0.02);
-      this.mats.flame.color.setHSL(0.085 + Math.sin(t * 11) * 0.012, 1, 0.56);
-    }
+    this.hearth.intensity = this.hearthPower * flicker(t);
+    this.water?.normalMap.offset.set(t * 0.012, t * 0.03);
+    if (!this.lite) this.room.tick(t);
     const p = this.motes.geometry.attributes.position, { w, h } = this.scene;
     this.moteSeeds.forEach(([a, b, c, d], i) => p.setXYZ(i,
       (a - 0.5) * (w + 6) + Math.sin(t * 0.3 * (0.5 + d) + a * 9), 0.3 + ((c * 4 + t * 0.08 * (0.4 + d)) % 4), (b - 0.5) * (h + 6) + Math.cos(t * 0.25 + b * 9)));
     p.needsUpdate = true;
-    this.renderer.render(this.world, this.camera);
+    if (this.screen) this.screen.render(dt); else this.renderer.render(this.world, this.camera);
   }
 }

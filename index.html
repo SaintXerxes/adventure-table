@@ -10,8 +10,7 @@
 <script type="importmap">
 { "imports": {
   "three": "./vendor/three.module.js",
-  "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js",
-  "three/addons/utils/BufferGeometryUtils.js": "./vendor/BufferGeometryUtils.js"
+  "three/addons/": "./vendor/addons/"
 } }
 </script>
 </head>
@@ -83,6 +82,7 @@
     <h2>On the table</h2>
     <ul id="roster"></ul>
     <label class="check"><input type="checkbox" id="show-names" checked> Show names above figures</label>
+    <label class="check"><input type="checkbox" id="lite"> Simple graphics, for slow computers</label>
   </section>
   <section class="dm">
     <h2>Map</h2>
