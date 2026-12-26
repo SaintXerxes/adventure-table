@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Adventure table</title>
+<meta name="claude:search" content="A 3D virtual tabletop for Dungeons and Dragons. Drag miniatures over a torch-lit map with a grid, draw walls, water and trees, use your own map picture as the ground, and change the mood from day to dungeon. Dark, atmospheric full-screen scene with panels at the edges. Also known as a VTT or battle map.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23a83232' d='M16 2 29 9v14l-13 7L3 23V9z'/%3E%3Cpath fill='%23f6ead7' d='m16 8 8 13H8z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.js",
+  "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js",
+  "three/addons/utils/BufferGeometryUtils.js": "./vendor/BufferGeometryUtils.js"
+} }
+</script>
+</head>
+<body>
+<main id="stage">
+  <canvas id="canvas" tabindex="0" aria-label="3D map. Choose a figure in the list, then use the arrow keys to move it."></canvas>
+  <div id="vignette"></div>
+  <p id="loading">Setting the table…</p>
+  <output id="distance" hidden></output>
+  <p id="toast" role="status"></p>
+</main>
+
+<header>
+  <h1><label for="map-name" class="sr">Map name</label><input id="map-name" maxlength="60" autocomplete="off" spellcheck="false"></h1>
+  <p id="hint"></p>
+</header>
+
+<nav id="corner" aria-label="View">
+  <div id="moods" role="group" aria-label="Mood"></div>
+  <div class="row">
+    <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
+    <button id="view-top" title="Look straight down">From above</button>
+    <button id="view-table" title="Back to the normal view">At the table</button>
+    <button id="open-panel" aria-expanded="false" aria-controls="panel">Figures and map</button>
+  </div>
+</nav>
+
+<aside id="panel" aria-label="Figures and map">
+  <section id="chosen" hidden>
+    <h2>Selected figure</h2>
+    <label for="fig-name">Name</label>
+    <input id="fig-name" maxlength="40" autocomplete="off">
+    <span class="label">Colour</span>
+    <div id="fig-colors" class="swatches" role="group" aria-label="Colour"></div>
+    <label for="fig-size">Size</label>
+    <select id="fig-size">
+      <option value="1">Medium, 1 square</option><option value="2">Large, 2 by 2</option>
+      <option value="3">Huge, 3 by 3</option><option value="4">Gargantuan, 4 by 4</option>
+    </select>
+    <div class="row"><button id="fig-copy">Duplicate</button><button id="fig-remove" class="danger">Remove</button></div>
+  </section>
+  <section>
+    <h2>Add a figure</h2>
+    <div id="kinds"></div>
+  </section>
+  <section>
+    <h2>On the table</h2>
+    <ul id="roster"></ul>
+    <label class="check"><input type="checkbox" id="show-names" checked> Show names above figures</label>
+  </section>
+  <section>
+    <h2>Map</h2>
+    <label for="ground">Ground</label>
+    <select id="ground">
+      <option value="grass">Grass</option><option value="stone">Stone slabs</option><option value="wood">Wooden floor</option>
+      <option value="sand">Sand</option><option value="snow">Snow</option><option value="image">My own map picture</option>
+    </select>
+    <input type="file" id="image" accept="image/png,image/jpeg,image/webp" class="sr" tabindex="-1" aria-label="Map picture">
+    <button id="pick-image">Choose a map picture</button>
+    <div class="pair">
+      <div><label for="map-w">Squares wide</label><input id="map-w" type="number" min="6" max="60"></div>
+      <div><label for="map-h">Squares deep</label><input id="map-h" type="number" min="6" max="60"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="show-grid"> Show grid</label>
+    <div class="row"><button id="new-map">Empty map</button><button id="sample-map">Example map</button></div>
+    <p class="small">Your map is saved in this browser, on this device.</p>
+  </section>
+</aside>
+
+<div id="tools" role="toolbar" aria-label="Map tools"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

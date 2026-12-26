@@ -1,0 +1,293 @@
+// Connects the buttons and panels to the scene and the 3D table.
+import { Store, TILES, MOODS, sampleScene, emptyScene, cleanScene, freeSpot, newId } from './state.js';
+import { Table } from './table.js';
+import { FIGURE_KINDS, figureThumbnails } from './figures.js';
+import { load, save, readMapImage } from './storage.js';
+
+const $ = id => document.getElementById(id);
+const COLORS = {
+  '#a83232': 'Red', '#d0793a': 'Orange', '#d0a13a': 'Gold', '#4b7a52': 'Green',
+  '#2f8f8b': 'Teal', '#4a55b0': 'Blue', '#7a4a8c': 'Purple', '#7d5a32': 'Brown',
+};
+const ICONS = {
+  move: '<path d="M9 11V5a1.6 1.6 0 0 1 3.2 0v5l5.3 1.2c1 .2 1.6 1.1 1.4 2.1l-1 5.7H10l-4.4-5.2c-.9-1.2.6-2.6 1.8-1.7z"/>',
+  floor: '<path d="M3 16 12 9l9 7-9 5zM7.500 12.500l9 6M16.500 12.500l-9 6"/>',
+  wall: '<path d="M3 5h18v14H3zM3 9.700h18M3 14.300h18M9 5v4.700M15 5v4.700M12 9.700v4.600M9 14.300V19M15 14.300V19"/>',
+  door: '<path d="M6 21V6a6 6 0 0 1 12 0v15zM4 21h16M14.500 13v1"/>',
+  raised: '<path d="M3 20h18V8h-6v4H9v4H3z"/>',
+  water: '<path d="M3 8c3-3 6 3 9 0s6 3 9 0M3 13c3-3 6 3 9 0s6 3 9 0M3 18c3-3 6 3 9 0s6 3 9 0"/>',
+  bridge: '<path d="M3 17c4-7 14-7 18 0M3 12c4-7 14-7 18 0M7 8.500v5M12 7v5M17 8.500v5"/>',
+  tree: '<path d="M12 21v-6M12 3 5.500 15h13z"/>',
+  rock: '<path d="m3 18 3-8 6-4 6 3 3 9zM12 6l-1 6 4 6"/>',
+  crate: '<path d="M4 4h16v16H4zM4 8h16M4 16h16M7 16l10-8"/>',
+  torch: '<path d="M10 12h4l-1 9h-2zM12 3c3 3 3.500 5 2 7h-4c-1.500-2-.5-4 2-7z"/>',
+  erase: '<path d="m4 15 9-10 7 6-8 9H8zM9 10l7 6M12 20h8"/>',
+};
+const HINTS = {
+  move: 'Drag a figure to move it. Drag the table to turn it, scroll or pinch to zoom.',
+  erase: 'Drag over squares to clear them.',
+};
+
+const savedImage = await load('image');
+const savedScene = cleanScene(await load('scene'));
+const store = new Store(savedScene ?? sampleScene());
+let tool = 'move', selected = null, erasing = false, imageUrl = savedImage;
+
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.remove('on'), 3200);
+}
+
+let table;
+try {
+  table = new Table($('canvas'), {
+    select, drag: showDistance,
+    move: (id, x, y) => store.moveFigure(id, x, y),
+    paint, paintEnd: () => store.commit(),
+  });
+} catch (err) {
+  $('loading').textContent = 'This browser cannot show 3D. Try a current Chrome, Edge or Firefox.';
+  throw err;
+}
+
+// ---- drawing on the map ----
+
+function paint(x, y, first) {
+  const key = `${x},${y}`;
+  // Starting on a square that already has this piece takes it away again.
+  if (first) erasing = tool === 'erase' || store.scene.tiles[key] === tool;
+  const next = erasing ? undefined : tool;
+  if (store.scene.tiles[key] === next) return;
+  store.change(s => { if (next) s.tiles[key] = next; else delete s.tiles[key]; }, 'tiles');
+}
+
+function setTool(next) {
+  tool = next;
+  table.setTool(next);
+  for (const b of $('tools').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.tool === next);
+  $('hint').textContent = HINTS[next] ?? `Drag over squares to place ${TILES[next].label.toLowerCase()}. Right-drag turns the table.`;
+}
+
+for (const [name, label] of [['move', 'Move'], null, ...Object.entries(TILES).map(([k, t]) => [k, t.label]), null, ['erase', 'Erase']].map(i => i ?? [])) {
+  if (!name) { $('tools').append(document.createElement('hr')); continue; }
+  const b = document.createElement('button');
+  b.dataset.tool = name;
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+  b.append(label);
+  b.onclick = () => setTool(name);
+  $('tools').append(b);
+}
+
+for (const mood of MOODS) {
+  const b = document.createElement('button');
+  b.textContent = mood[0].toUpperCase() + mood.slice(1);
+  b.dataset.mood = mood;
+  b.onclick = () => store.update(s => { s.mood = mood; }, 'mood');
+  $('moods').append(b);
+}
+
+// ---- figures ----
+
+function select(id) {
+  selected = id;
+  table.selected = id;
+  drawPanel();
+}
+
+function showDistance(d) {
+  $('distance').hidden = !d;
+  if (!d) return;
+  $('distance').textContent = `${d.feet} ft`;
+  $('distance').style.left = `${Math.min(d.x, innerWidth - 90)}px`;
+  $('distance').style.top = `${Math.max(d.y, 50)}px`;
+}
+
+function addFigure(kind, from) {
+  const def = FIGURE_KINDS.find(k => k.kind === kind);
+  const { scene } = store, look = table.controls.target;
+  const size = from?.size ?? def?.size ?? 1;
+  const at = from ? [from.x + size, from.y] : [Math.floor(look.x + scene.w / 2), Math.floor(look.z + scene.h / 2)];
+  const clamp = (v, max) => Math.max(0, Math.min(max - size, v));
+  const spot = freeSpot(scene, clamp(at[0], scene.w), clamp(at[1], scene.h), size);
+  const count = scene.figures.filter(f => f.kind === kind).length;
+  const figure = {
+    id: newId(), kind, size, dir: from?.dir ?? 0, ...spot,
+    color: from?.color ?? Object.keys(COLORS)[scene.figures.length % 8],
+    name: from ? from.name : def.label + (count ? ` ${count + 1}` : ''),
+  };
+  store.update(s => s.figures.push(figure), 'figures');
+  setTool('move');
+  select(figure.id);
+}
+
+function removeFigure(id) {
+  const f = store.figure(id);
+  if (!f) return;
+  select(null);
+  store.update(s => { s.figures = s.figures.filter(i => i.id !== id); }, 'figures');
+  toast(`${f.name || 'Figure'} removed. Undo brings it back.`);
+}
+
+for (const [color, name] of Object.entries(COLORS)) {
+  const b = document.createElement('button');
+  b.style.setProperty('--c', color);
+  b.dataset.color = color; b.title = name; b.setAttribute('aria-label', name);
+  b.onclick = () => store.update(() => { store.figure(selected).color = color; }, 'figures');
+  $('fig-colors').append(b);
+}
+$('fig-name').oninput = e => store.change(() => { const f = store.figure(selected); if (f) f.name = e.target.value; }, 'figures');
+$('fig-name').onchange = () => store.commit();
+$('fig-size').onchange = e => store.update(s => {
+  const f = store.figure(selected);
+  f.size = Math.min(+e.target.value, s.w, s.h);
+  f.x = Math.min(f.x, s.w - f.size); f.y = Math.min(f.y, s.h - f.size);
+}, 'figures');
+$('fig-copy').onclick = () => { const f = store.figure(selected); if (f) addFigure(f.kind, f); };
+$('fig-remove').onclick = () => removeFigure(selected);
+$('show-names').onchange = e => { table.names = e.target.checked; };
+
+function drawPanel() {
+  const { scene } = store, f = store.figure(selected);
+  $('chosen').hidden = !f;
+  if (f) {
+    if (document.activeElement !== $('fig-name')) $('fig-name').value = f.name;
+    $('fig-size').value = f.size;
+    for (const b of $('fig-colors').children) b.setAttribute('aria-pressed', b.dataset.color === f.color);
+  }
+  const focused = document.activeElement?.dataset?.figure;
+  $('roster').replaceChildren(...scene.figures.map(i => {
+    const li = document.createElement('li'), b = document.createElement('button');
+    const dot = document.createElement('i'), name = document.createElement('span');
+    b.dataset.figure = i.id;
+    dot.style.setProperty('--c', i.color);
+    name.textContent = i.name || 'No name';
+    b.append(dot, name);
+    b.setAttribute('aria-pressed', i.id === selected);
+    b.onclick = () => { setTool('move'); select(i.id); table.lookAt(i.id); $('canvas').focus({ preventScroll: true }); };
+    li.append(b);
+    return li;
+  }));
+  if (focused) $('roster').querySelector(`[data-figure="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+function drawMapFields() {
+  const { scene } = store;
+  for (const [id, value] of [['map-name', scene.name], ['map-w', scene.w], ['map-h', scene.h]]) {
+    if (document.activeElement !== $(id)) $(id).value = value;
+  }
+  $('ground').value = scene.ground;
+  $('show-grid').checked = scene.grid;
+  for (const b of $('moods').children) b.setAttribute('aria-pressed', b.dataset.mood === scene.mood);
+}
+
+// ---- the map ----
+
+$('map-name').oninput = e => store.change(s => { s.name = e.target.value; }, 'name');
+$('map-name').onchange = () => store.commit();
+$('map-w').onchange = $('map-h').onchange = () => {
+  store.resize($('map-w').value, $('map-h').value);
+  $('map-w').value = store.scene.w; $('map-h').value = store.scene.h;
+  table.view();
+};
+$('show-grid').onchange = e => store.update(s => { s.grid = e.target.checked; }, 'board');
+$('ground').onchange = e => {
+  if (e.target.value === 'image' && !imageUrl) { e.target.value = store.scene.ground; $('image').click(); return; }
+  store.update(s => { s.ground = e.target.value; }, 'board');
+};
+$('pick-image').onclick = () => $('image').click();
+$('image').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try { imageUrl = await readMapImage(file); }
+  catch { toast('That file could not be read as a picture. Use a PNG, JPG or WebP.'); return; }
+  table.setImage(imageUrl);
+  store.update(s => { s.ground = 'image'; }, 'board');
+  toast(await save('image', imageUrl) ? 'Map picture placed. Set the squares so that the grid fits.' : 'Map picture placed, but this browser will not remember it.');
+};
+function replaceScene(scene, text) {
+  select(null);
+  store.scene = scene;
+  store.notify('all');
+  store.commit();
+  table.view();
+  toast(`${text} Undo brings the old one back.`);
+}
+$('new-map').onclick = () => replaceScene(emptyScene(), 'New empty map.');
+$('sample-map').onclick = () => replaceScene(sampleScene(), 'Example map opened.');
+
+// ---- view, undo, keys ----
+
+$('view-top').onclick = () => table.view('top');
+$('view-table').onclick = () => table.view();
+$('undo').onclick = () => store.undo();
+$('redo').onclick = () => store.redo();
+$('open-panel').onclick = () => togglePanel(true);
+$('canvas').addEventListener('pointerdown', () => togglePanel(false));
+function togglePanel(open) {
+  $('panel').classList.toggle('open', open);
+  $('open-panel').setAttribute('aria-expanded', open);
+}
+
+addEventListener('keydown', e => {
+  const typing = e.target.matches('input:not([type=checkbox]),select');
+  if (e.key === 'Escape') { e.target.blur?.(); table.cancelGesture(); setTool('move'); select(null); togglePanel(false); return; }
+  if (typing) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) store.redo(); else store.undo(); }
+    return;
+  }
+  const f = store.figure(selected);
+  if (!f) return;
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (step) {
+    e.preventDefault();
+    // "Up" means away from you, however the table is turned.
+    const turns = Math.round(table.controls.getAzimuthalAngle() / (Math.PI / 2));
+    let [x, y] = step;
+    for (let i = 0; i < ((turns % 4) + 4) % 4; i++) [x, y] = [y, -x];
+    store.moveFigure(f.id, f.x + x, f.y + y);
+  } else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeFigure(f.id); }
+});
+
+// ---- start ----
+
+let warned = false;
+store.onChange(async (scene, what) => {
+  if (what === 'commit') {
+    $('undo').disabled = !store.past.length;
+    $('redo').disabled = !store.future.length;
+    if (!await save('scene', JSON.parse(store.saved)) && !warned) { warned = true; toast('This browser does not allow saving, so the map is lost when you close the page.'); }
+    return;
+  }
+  if (what === 'name') return;
+  if (selected && !store.figure(selected)) { selected = null; table.selected = null; }
+  table.show(scene, what);
+  drawMapFields();
+  drawPanel();
+});
+
+await Promise.all(['700 40px "Alegreya Sans"', '600 30px "Grenze Gotisch"'].map(f => document.fonts.load(f))).catch(() => {});
+const pictures = figureThumbnails('#a83232');
+for (const { kind, label } of FIGURE_KINDS) {
+  const b = document.createElement('button'), img = new Image();
+  img.src = pictures[kind]; img.alt = '';
+  b.append(img, label);
+  b.dataset.kind = kind;
+  b.onclick = () => addFigure(kind);
+  $('kinds').append(b);
+}
+if (imageUrl) table.setImage(imageUrl);
+$('undo').disabled = $('redo').disabled = true;
+table.show(store.scene);
+table.view();
+setTool('move');
+drawMapFields();
+drawPanel();
+$('loading').remove();
+table.start();
+window.tabletop = { store, table };
