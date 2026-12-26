@@ -72,8 +72,8 @@ export async function host(store, getImage, on, oldCode) {
 
 // ---- a player's side ----
 
-export function join(code, name, key, on) {
-  const session = new PlayerSession({ ...on, refused(why) { over = true; peer?.destroy(); on.refused(why); } });
+export function join(code, name, key, character, on) {
+  const session = new PlayerSession({ ...on, refused(why) { over = true; peer?.destroy(); on.refused(why); } }, character);
   let over = false, peer = null, conn = null;
 
   const attempt = Peer => new Promise((resolve, reject) => {

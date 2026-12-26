@@ -27,9 +27,10 @@ function deviceKey() {
   return keyNow;
 }
 
-const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children.filter(c => c != null)); return e; };
 
-// app: { store, table, toast, image(), enterAsPlayer(), leaveAsPlayer(), showScene(), showImage(), figuresChanged() }
+// app: { store, table, toast, image(), enterAsPlayer(), leaveAsPlayer(), showScene(), showImage(), figuresChanged(),
+//        character(id), placeCharacter(character, owner), dressFigure(character, owner), partyChanged(character, owner), hpFromDm(id, hp) }
 export function setUpTogether(app) {
   let hosting = null, playing = null, busy = false;
   let names = {}; // player fingerprint -> name, remembered between evenings
@@ -53,6 +54,12 @@ export function setUpTogether(app) {
         joined: name => app.toast(`${name} is at the table.`),
         left: name => app.toast(`${name} has left.`),
         held: (id, spot) => app.table.hold(id, spot),
+        character(g, character, bring) {
+          if (!app.partyChanged(character, g.id)) return;
+          if (bring) { app.placeCharacter(character, g.id); app.toast(`${g.name} brings ${character.name} to the table.`); }
+          else app.dressFigure(character, g.id);
+          drawPeople();
+        },
       }, oldCode);
       memory.set('sessionStorage', 'host-code', hosting.code);
       $('code').textContent = showCode(hosting.code);
@@ -76,12 +83,14 @@ export function setUpTogether(app) {
     const chosen = Object.fromEntries([...$('requests').querySelectorAll('select')].map(i => [i.dataset.id, i.value]));
     $('requests').replaceChildren(...s.list('waiting').map(g => {
       const pick = el('select', { ariaLabel: `Figure for ${g.name}` },
+        ...(g.character ? [el('option', { value: 'own', textContent: `New figure for ${g.character.name}` })] : []),
         el('option', { value: '', textContent: 'No figure yet' }),
         ...figures.filter(f => !f.hidden).map(f => el('option', { value: f.id, textContent: `Plays ${f.name || 'unnamed figure'}` })));
       pick.dataset.id = g.id;
-      pick.value = chosen[g.id] ?? figures.find(f => f.owner === g.id && !f.hidden)?.id ?? '';
-      return el('div', { className: 'request' }, el('p', { textContent: `${g.name} wants to join` }), pick, el('div', { className: 'row' },
-        el('button', { textContent: 'Let in', className: 'main', onclick() { give(pick.value, g.id); s.admit(g.id); } }),
+      pick.value = chosen[g.id] ?? (figures.find(f => f.owner === g.id && !f.hidden && (!g.character || f.sheet === g.character.id))?.id ?? (g.character ? 'own' : ''));
+      return el('div', { className: 'request' }, el('p', { textContent: `${g.name} wants to join` }),
+        g.character && el('p', { className: 'with', textContent: `with ${g.character.name}${g.character.classes ? `, ${g.character.classes}` : ''}` }), pick, el('div', { className: 'row' },
+        el('button', { textContent: 'Let in', className: 'main', onclick() { letIn(g, pick.value); } }),
         el('button', { textContent: 'Decline', onclick() { s.decline(g.id); } })));
     }));
     const people = s.list('in');
@@ -94,11 +103,20 @@ export function setUpTogether(app) {
     app.figuresChanged();
   }
 
-  function give(figureId, playerId) {
+  function letIn(g, choice) {
+    const s = hosting.session, c = g.character;
+    if (choice === 'own') { if (app.partyChanged(c, g.id)) app.placeCharacter(c, g.id); }
+    else give(choice, g.id, c && app.partyChanged(c, g.id) ? c.id : null);
+    s.admit(g.id);
+  }
+
+  function give(figureId, playerId, sheet) {
     app.store.update(s => {
       const f = s.figures.find(i => i.id === figureId);
       if (!f) return;
+      if (f.owner !== (playerId || undefined)) delete f.sheet; // the character belongs to the player before
       if (playerId) f.owner = playerId; else delete f.owner;
+      if (sheet) f.sheet = sheet;
     }, 'figures');
   }
 
@@ -107,6 +125,8 @@ export function setUpTogether(app) {
   function askToJoin(code = '') {
     $('join-code').value = code ? showCode(code) : '';
     $('join-name').value = memory.get('localStorage', 'player-name') ?? '';
+    const last = memory.get('localStorage', 'player-character');
+    $('join-character').value = last && app.character(last) ? last : '';
     $('join-error').textContent = '';
     $('join-dialog').showModal();
     (code ? $('join-name') : $('join-code')).focus();
@@ -122,15 +142,16 @@ export function setUpTogether(app) {
     if (message) app.toast(message, 8000);
   }
   function joinBusy(on, text = '') {
-    $('join-go').disabled = $('join-name').disabled = $('join-code').disabled = on;
+    for (const id of ['join-go', 'join-name', 'join-code', 'join-character', 'join-import']) $(id).disabled = on;
     $('join-status').textContent = text;
   }
 
-  function startJoining(code, name) {
+  function startJoining(code, name, character) {
     joinBusy(true, 'Looking for the table…');
     memory.set('localStorage', 'player-name', name);
+    memory.set('localStorage', 'player-character', character?.id ?? null);
     const line = text => { joinBusy(true, text); $('line').textContent = text; };
-    playing = join(code, name, deviceKey(), {
+    playing = join(code, name, deviceKey(), character, {
       waiting: () => line('Found it. Waiting for your DM to let you in…'),
       welcome() {
         memory.set('sessionStorage', 'join-code', code);
@@ -143,6 +164,7 @@ export function setUpTogether(app) {
         if ($('join-dialog').open) { joinBusy(false); $('join-dialog').close('joined'); }
       },
       image: app.showImage,
+      hp: app.hpFromDm,
       held: (id, spot) => app.table.hold(id, spot),
       retrying: () => { line('Connection lost. Trying again…'); app.toast('Connection lost. Trying again…'); },
       refused(why) {
@@ -173,7 +195,7 @@ export function setUpTogether(app) {
     e.preventDefault();
     const code = readCode($('join-code').value), name = cleanName($('join-name').value);
     $('join-error').textContent = !code ? 'A code has six letters and numbers, such as K7Q-P3M.' : !name ? 'Your DM needs to see who is knocking. Enter your name.' : '';
-    if (code && name) startJoining(code, name);
+    if (code && name) startJoining(code, name, app.character($('join-character').value));
   };
   $('join-cancel').onclick = () => $('join-dialog').close();
   // Closing the window while still knocking means: never mind.
@@ -191,13 +213,22 @@ export function setUpTogether(app) {
       const hosted = readCode(memory.get('sessionStorage', 'host-code') ?? '');
       if (code) askToJoin(code);
       else if (hosted) startHosting(hosted);
-      else if (before && memory.get('localStorage', 'player-name')) { askToJoin(before); startJoining(before, memory.get('localStorage', 'player-name')); }
+      else if (before && memory.get('localStorage', 'player-name')) { askToJoin(before); startJoining(before, memory.get('localStorage', 'player-name'), app.character(memory.get('localStorage', 'player-character'))); }
     },
     sceneChanged(what) { hosting?.session.push(); if (hosting && what === 'figures') drawPeople(); },
     held(id, spot) {
       if (playing) playing.session.held(id, spot);
       else if (hosting) hosting.session.tellHeld(app.store.figure(id), spot, null);
     },
+    // Our own character changed, or we sit down with one.
+    tellCharacter(character, bring) {
+      if (!playing) return;
+      if (bring) memory.set('localStorage', 'player-character', character.id);
+      playing.session.tellCharacter(character, bring);
+    },
+    brought: () => playing?.session.character?.id,
+    // The DM changed a player's hit points.
+    tellHp(owner, character) { hosting?.session.tellHp(owner, character); },
     isPlayer: () => !!playing && document.body.dataset.mode === 'playing',
     owns: f => playing?.session.owns(f) ?? false,
     move: (id, x, y) => playing.session.move(id, x, y),

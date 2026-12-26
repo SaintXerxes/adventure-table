@@ -2,7 +2,11 @@
 
 A 3D tabletop for Dungeons & Dragons evenings that runs in the browser. No installation and no server of our own.
 
-**Status:** step 2 of the plan. You can build a map, host a session and let friends join with a code. Character sheets come next.
+**Status:** step 3 of the plan. You can build a map, host a session, let friends join with a code, and bring characters from PDF sheets. DM tools and the monster codex come next.
+
+## Characters
+
+"Import a sheet" reads PDF sheets with form fields. It is tested with the PDF export of D&D Beyond. The PDF is read on your own computer and characters are saved in your browser; a backup file moves them to another one. In a session your DM gets the sheet you bring, the other players do not.
 
 ## How playing together works
 
@@ -18,10 +22,13 @@ The page has to be opened through a small local web server, because browsers blo
 - `js/table.js`: the 3D view and dragging
 - `js/figures.js`: the miniatures
 - `js/main.js`: buttons and panels
+- `js/character.js`: what a character is, and how a PDF's fields become one
+- `js/characters.js`: the "My characters" panel and the sheet at the side
+- `js/pdf.js`: gets the form fields out of a PDF
 - `js/session.js`: the rules of playing together, who may see and move what
 - `js/net.js`: the connection between the computers
 - `js/together.js`: the "Play together" panel
-- `js/storage.js`: saves the map in the browser
+- `js/storage.js`: saves the map and characters in the browser
 - `tests/`: checks, run with `node --test tests/*.test.js`
 - `vendor/` and `fonts/`: other people's work, with their licences beside it
 

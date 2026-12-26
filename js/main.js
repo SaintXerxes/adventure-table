@@ -2,8 +2,10 @@
 import { Store, TILES, MOODS, sampleScene, emptyScene, cleanScene, freeSpot, newId } from './state.js';
 import { Table } from './table.js';
 import { FIGURE_KINDS, figureThumbnails } from './figures.js';
-import { load, save, readMapImage } from './storage.js';
+import { load, loadAll, save, readMapImage } from './storage.js';
 import { setUpTogether } from './together.js';
+import { setUpCharacters } from './characters.js';
+import { cleanCharacter } from './character.js';
 
 const $ = id => document.getElementById(id);
 const COLORS = {
@@ -34,9 +36,15 @@ const savedScene = cleanScene(await load('scene'));
 const store = new Store(savedScene ?? sampleScene());
 let tool = 'move', selected = null, erasing = false, imageUrl = savedImage;
 
-let toastTimer, together;
-function toast(text, ms = 3200) {
+let toastTimer, together, characters, pictures = {};
+function toast(text, ms = 3200, action = null) {
   $('toast').textContent = text;
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action[0];
+    b.onclick = () => { action[1](); $('toast').classList.remove('on'); };
+    $('toast').append(b);
+  }
   $('toast').classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $('toast').classList.remove('on'), ms);
@@ -130,13 +138,19 @@ function showDistance(d) {
   $('distance').style.top = `${Math.max(d.y, 50)}px`;
 }
 
+// A free spot next to a figure, or else where the DM is looking.
+function spotFor(size, beside) {
+  const { scene } = store, look = table.controls.target;
+  const at = beside ? [beside.x + beside.size, beside.y] : [Math.floor(look.x + scene.w / 2), Math.floor(look.z + scene.h / 2)];
+  const clamp = (v, max) => Math.max(0, Math.min(max - size, v));
+  return freeSpot(scene, clamp(at[0], scene.w), clamp(at[1], scene.h), size);
+}
+
 function addFigure(kind, from) {
   const def = FIGURE_KINDS.find(k => k.kind === kind);
-  const { scene } = store, look = table.controls.target;
+  const { scene } = store;
   const size = from?.size ?? def?.size ?? 1;
-  const at = from ? [from.x + size, from.y] : [Math.floor(look.x + scene.w / 2), Math.floor(look.z + scene.h / 2)];
-  const clamp = (v, max) => Math.max(0, Math.min(max - size, v));
-  const spot = freeSpot(scene, clamp(at[0], scene.w), clamp(at[1], scene.h), size);
+  const spot = spotFor(size, from);
   const count = scene.figures.filter(f => f.kind === kind).length;
   const figure = {
     id: newId(), kind, size, dir: from?.dir ?? 0, ...spot,
@@ -147,6 +161,53 @@ function addFigure(kind, from) {
   setTool('move');
   select(figure.id);
 }
+
+// ---- characters on the table ----
+
+// Sheets that players brought, kept for the DM between the evenings.
+const party = new Map();
+for (const p of await loadAll('party:')) { const c = cleanCharacter(p?.character); if (c) party.set(c.id, { character: c, owner: String(p.owner) }); }
+
+const lookOf = c => ({ sheet: c.id, name: c.name, kind: FIGURE_KINDS.some(k => k.kind === c.kind) ? c.kind : 'villager', color: c.color, size: Math.min(c.size, store.scene.w, store.scene.h) });
+const figureOf = (id, owner) => store.scene.figures.find(f => f.sheet === id && f.owner === owner);
+// The character behind a figure, if this computer may know it.
+function characterOf(f) {
+  if (!f?.sheet) return null;
+  if (together.isPlayer()) return together.owns(f) ? characters.get(f.sheet) : null;
+  if (!f.owner) return characters.get(f.sheet) ?? null;
+  const p = party.get(f.sheet);
+  return p?.owner === f.owner ? p.character : null;
+}
+// Keeps a player's sheet. A sheet that belongs to someone else is not replaced.
+function partyChanged(character, owner) {
+  const known = party.get(character.id);
+  if (known && known.owner !== owner) return false;
+  party.set(character.id, { character, owner });
+  save(`party:${character.id}`, { character, owner });
+  characters.refresh(character);
+  drawPanel();
+  return true;
+}
+// Name and look follow the sheet.
+function dressFigure(c, owner, f = figureOf(c.id, owner)) {
+  if (!f) return;
+  const look = lookOf(c);
+  if (Object.entries(look).every(([k, v]) => f[k] === v)) return;
+  store.update(s => {
+    Object.assign(f, look);
+    f.x = Math.min(f.x, s.w - f.size); f.y = Math.min(f.y, s.h - f.size);
+  }, 'figures');
+}
+// Every player has one figure for their character; another character takes it over.
+function placeCharacter(c, owner) {
+  const { figures } = store.scene;
+  const f = figureOf(c.id, owner) ?? (owner && figures.find(i => i.owner === owner && i.sheet));
+  if (f) { dressFigure(c, owner, f); return f; }
+  const look = lookOf(c), figure = { id: newId(), dir: 0, ...look, ...spotFor(look.size, figures.find(i => i.owner && !i.hidden)), ...(owner && { owner }) };
+  store.update(s => s.figures.push(figure), 'figures');
+  return store.figure(figure.id);
+}
+$('fig-sheet').onclick = () => { const f = store.figure(selected), c = characterOf(f); if (c) characters.show(c, !f.owner); };
 
 function removeFigure(id) {
   const f = store.figure(id);
@@ -191,6 +252,7 @@ function drawPanel() {
     if (document.activeElement !== $('fig-name')) $('fig-name').value = f.name;
     $('fig-size').value = f.size;
     $('fig-hidden').checked = !!f.hidden;
+    $('fig-sheet').hidden = !characterOf(f);
     const people = [['', 'DM only'], ...together.players()];
     $('fig-owner').replaceChildren(...people.map(([id, name]) => new Option(name, id)));
     $('fig-owner').value = f.owner ?? '';
@@ -203,7 +265,9 @@ function drawPanel() {
     b.dataset.figure = i.id;
     dot.style.setProperty('--c', i.color);
     name.textContent = (i.name || 'No name') + (i.hidden ? ' (hidden)' : together.owns(i) ? ' (you)' : '');
+    const hp = characterOf(i)?.hp;
     b.append(dot, name);
+    if (hp) b.append(Object.assign(document.createElement('small'), { textContent: `${hp.now}/${hp.max}`, title: 'Hit points' }));
     b.setAttribute('aria-pressed', i.id === selected);
     b.onclick = () => { setTool('move'); select(i.id); table.lookAt(i.id); $('canvas').focus({ preventScroll: true }); };
     li.append(b);
@@ -273,7 +337,7 @@ function togglePanel(open) {
 
 addEventListener('keydown', e => {
   const typing = e.target.matches('input:not([type=checkbox]),select');
-  if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { e.target.blur?.(); table.cancelGesture(); setTool('move'); select(null); togglePanel(false); return; }
+  if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { if (!$('sheet').hidden) { characters.close(); return; } e.target.blur?.(); table.cancelGesture(); setTool('move'); select(null); togglePanel(false); return; }
   if (typing) return;
   if (document.querySelector('dialog[open]')) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -316,6 +380,7 @@ function redraw(scene, what) {
   table.show(scene, what);
   drawMapFields();
   drawPanel();
+  if (what === 'all' || what === 'figures') characters.figuresChanged();
   if (together.isPlayer()) $('hint').textContent = scene.figures.some(together.owns) ? 'Drag your figure to move it. Drag the table to turn it.' : 'Look around. Your DM still has to give you a figure.';
 }
 
@@ -325,6 +390,15 @@ let own; // our own map, put aside while we sit at someone else's table
 together = setUpTogether({
   store, table, toast,
   image: () => imageUrl,
+  character: id => characters.get(id) ?? null,
+  placeCharacter, dressFigure, partyChanged,
+  hpFromDm(id, hp) {
+    const c = characters.hpFromTable(id, hp);
+    if (!c) return;
+    together.tellCharacter(c);
+    toast(`Your DM changed your hit points: ${c.hp.now} of ${c.hp.max}.`);
+    drawPanel();
+  },
   figuresChanged: () => drawPanel(),
   enterAsPlayer() {
     store.commit();
@@ -343,6 +417,7 @@ together = setUpTogether({
     table.setImage(imageUrl);
     redraw(store.scene, 'all');
     setTool('move'); table.view();
+    characters.figuresChanged();
   },
   showScene(scene, what) {
     const same = store.scene.w === scene.w && store.scene.h === scene.h;
@@ -356,7 +431,35 @@ together = setUpTogether({
 let fresh = false;
 
 await Promise.all(['700 40px "Alegreya Sans"', '600 30px "Grenze Gotisch"'].map(f => document.fonts.load(f))).catch(() => {});
-const pictures = figureThumbnails('#a83232');
+pictures = figureThumbnails('#a83232');
+characters = await setUpCharacters({
+  toast, colors: Object.keys(COLORS), colorName: c => COLORS[c],
+  pictures: () => pictures,
+  isPlayer: () => together.isPlayer(),
+  figureOf: id => store.scene.figures.find(f => f.sheet === id && (together.isPlayer() ? together.owns(f) : !f.owner)),
+  atTable: id => together.isPlayer() ? together.brought() === id : store.scene.figures.some(f => f.sheet === id && !f.owner),
+  opened: () => togglePanel(false),
+  showFigure(id) { select(id); table.lookAt(id); },
+  place(c) {
+    if (together.isPlayer()) { together.tellCharacter(c, true); toast(`${c.name} joins the table.`); return; }
+    const f = placeCharacter(c);
+    setTool('move'); select(f.id); table.lookAt(f.id);
+  },
+  changed(c) {
+    if (together.isPlayer()) together.tellCharacter(c);
+    else dressFigure(c);
+    drawPanel();
+  },
+  // The DM changed the hit points on a player's sheet.
+  changedOther(c) {
+    const owner = party.get(c.id)?.owner;
+    if (!owner) return;
+    party.set(c.id, { character: c, owner });
+    save(`party:${c.id}`, { character: c, owner });
+    together.tellHp(owner, c);
+    drawPanel();
+  },
+});
 for (const { kind, label } of FIGURE_KINDS) {
   const b = document.createElement('button'), img = new Image();
   img.src = pictures[kind]; img.alt = '';
@@ -374,5 +477,6 @@ drawMapFields();
 drawPanel();
 $('loading').remove();
 table.start();
-window.tabletop = { store, table };
+characters.draw();
+window.tabletop = { store, table, party };
 together.begin();

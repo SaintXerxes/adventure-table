@@ -104,6 +104,71 @@ dialog .row{margin-top:16px}dialog .row button{flex:1}
 [data-mode=playing] :is(.dm,#tools,#undo,#redo,#moods,#chosen){display:none}
 [data-mode=playing] #toast{bottom:24px}
 
+/* Characters */
+.wide{width:100%;margin-top:8px}
+.beside{display:grid;grid-template-columns:1fr auto;gap:8px}
+.three{grid-template-columns:repeat(3,1fr)}
+.four{align-items:end}
+#toast button{margin-left:12px;min-height:36px;padding:4px 12px;pointer-events:auto}
+#toast:not(.on) button{visibility:hidden}
+#characters{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+#characters button{display:flex;align-items:center;gap:10px;width:100%;padding:4px 10px 4px 4px;text-align:left}
+#characters button[aria-pressed=true]{background:var(--raise);border-color:var(--jade);color:var(--ink)}
+#characters img{width:48px;height:48px;flex:none}
+#characters span{display:grid;overflow-wrap:anywhere}
+#characters small,#roster small{font-size:15px;color:var(--soft)}
+#roster small{margin-left:auto;font-variant-numeric:tabular-nums}
+.request .with{font-size:17px;font-weight:500;color:var(--soft)}
+#edit-dialog{width:min(460px,calc(100% - 24px));max-height:calc(100% - 24px)}
+#edit-dialog select{width:100%}
+#sheet{position:fixed;z-index:3;left:0;top:0;bottom:0;width:min(400px,100%);overflow-y:auto;padding:16px 18px 28px;background:#22151a;border-right:1px solid var(--line);scrollbar-width:thin;scrollbar-color:var(--line) transparent;overflow-wrap:anywhere}
+#sheet header{position:static;width:auto;display:flex;align-items:center;gap:10px;pointer-events:auto;text-shadow:none}
+#sheet header img{width:64px;height:64px;flex:none}
+#sheet header div{flex:1}
+#sheet h2{margin:0;font-size:29px}
+#sheet p{margin:4px 0}
+#sheet header p{color:var(--soft)}
+#sheet .row{margin-top:12px}
+#sheet .row button{flex:1}
+.hp{margin-top:16px;padding:12px 14px;border-radius:12px;background:var(--raise)}
+#sheet .hp p{margin:0}
+#hp-now{font-size:34px;line-height:1;font-variant-numeric:tabular-nums}
+#hp-temp{color:var(--jade);font-weight:700}
+.bar{height:8px;margin-top:8px;border-radius:4px;background:var(--ground);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--jade);transition:width .3s}
+.bar i[data-low=true]{background:var(--danger)}
+.hp input{width:58px;padding-inline:8px}
+#sheet .hp button{flex:1 0 auto;padding-inline:8px;background:#4c3339}
+#sheet .hp button:hover{background:#5d4047}
+.facts{display:flex;flex-wrap:wrap;gap:10px 22px;margin:16px 0 10px}
+.facts b{display:block;font-size:24px;line-height:1.1}
+.facts span{color:var(--soft);font-size:15px}
+.lines span{display:block}
+.lines b{color:var(--soft);font-weight:500}
+.scores{width:100%;margin:12px 0;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.scores th{text-align:left;font-weight:500}
+.scores thead th{color:var(--soft);font-size:15px}
+.scores :is(td,thead th:not(:first-child)){text-align:right;width:62px}
+.scores tbody tr{border-top:1px solid var(--line)}
+.scores :is(td,tbody th){padding:5px 0}
+.good,.good b{color:var(--jade);font-weight:700}
+#sheet details{border-top:1px solid var(--line)}
+#sheet summary{padding:10px 0;font-size:19px;font-weight:700;cursor:pointer}
+#sheet details[open]{padding-bottom:14px}
+#sheet h4{margin:16px 0 4px;font:600 21px/1.2 "Grenze Gotisch",serif}
+#sheet summary+h4{margin-top:0}
+#sheet h5{margin:12px 0 2px;font-size:17px}
+#sheet .text{white-space:pre-line}
+#sheet .note{padding-left:12px;border-left:2px solid var(--line);color:var(--soft)}
+.skills,.items{list-style:none;margin:0;padding:0}
+.skills{columns:2;column-gap:22px}
+.skills li,.items li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;break-inside:avoid}
+.items li span+span{color:var(--soft);white-space:nowrap}
+.entry{padding:6px 0}
+.entry span{display:block;color:var(--soft)}
+.entry b+span{color:var(--ink)}
+@media(min-width:1081px){.sheet-open #toast{left:calc(50% + 200px);max-width:calc(100% - 432px)}.sheet-open>header{left:420px;width:calc(100% - 420px - 780px);min-width:180px}.sheet-open #hint{display:none}.sheet-open #tools{left:400px;max-width:calc(100% - 748px)}}
+
 @media(max-width:1080px){
   #requests{right:0;top:180px}
   #stage{right:0}

@@ -4,8 +4,9 @@
 // The DM's browser holds the only true copy of the scene. Players send wishes
 // ("move my figure there") and get back what they are allowed to see.
 import { cleanScene } from './state.js';
+import { cleanCharacter } from './character.js';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 const MAX_PLAYERS = 12;
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // no 0/O or 1/I/L, they get mixed up
 
@@ -26,16 +27,17 @@ export async function fingerprint(key) {
   return [...new Uint8Array(hash)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-// What players may know. Hidden figures never leave the DM's computer.
-export function playerView(scene) {
+// What a player may know. Hidden figures never leave the DM's computer, and
+// which character belongs to a figure is only told to its own player.
+export function playerView(scene, me) {
   return {
     name: scene.name, w: scene.w, h: scene.h, ground: scene.ground, mood: scene.mood, grid: scene.grid, tiles: scene.tiles,
-    figures: scene.figures.filter(f => !f.hidden).map(({ hidden, ...f }) => f),
+    figures: scene.figures.filter(f => !f.hidden).map(({ hidden, sheet, ...f }) => sheet && f.owner === me ? { ...f, sheet } : f),
   };
 }
 
 export class HostSession {
-  // on: { changed(), joined(name), left(name), held(id, spot|null) }
+  // on: { changed(), joined(name), left(name), held(id, spot|null), character(guest, character, bring) }
   constructor(store, getImage, on, wait = 50) {
     this.store = store; this.getImage = getImage; this.on = on; this.wait = wait;
     this.guests = new Map(); // connection -> { id, name, state, sent, seen }
@@ -60,6 +62,7 @@ export class HostSession {
       g.id = await fingerprint(msg.key);
       if (!this.guests.has(conn)) return;
       g.name = cleanName(msg.name) || 'Player';
+      g.character = cleanCharacter(msg.character);
       // The same player on a fresh connection replaces the old one.
       for (const o of [...this.guests.values()]) if (o !== g && o.id === g.id) { this.guests.delete(o.conn); o.conn.close(); }
       if (this.welcome.has(g.id)) this.admit(g.id);
@@ -67,7 +70,13 @@ export class HostSession {
     } else if (g.state !== 'in') return;
     else if (msg.t === 'move') this.move(g, msg);
     else if (msg.t === 'held') this.held(g, msg);
-    else if (msg.t === 'bye') this.lost(conn);
+    else if (msg.t === 'character') {
+      const character = cleanCharacter(msg.character);
+      if (character) { g.character = character; this.on.character(g, character, msg.bring === true); }
+    } else if (msg.t === 'hp' && g.character) {
+      g.character = cleanCharacter({ ...g.character, hp: { ...g.character.hp, now: msg.now, temp: msg.temp } });
+      this.on.character(g, g.character, false);
+    } else if (msg.t === 'bye') this.lost(conn);
   }
 
   byId(id) { return [...this.guests.values()].find(g => g.id === id); }
@@ -79,6 +88,7 @@ export class HostSession {
     g.state = 'in';
     this.welcome.add(id);
     g.conn.send({ t: 'welcome', you: id });
+    if (g.character) this.on.character(g, g.character, false);
     this.pushTo(g);
     this.on.joined(g.name);
     this.on.changed();
@@ -132,6 +142,13 @@ export class HostSession {
     const f = this.owned(g, id);
     if (f) this.tellHeld(f, Number.isFinite(x) && Number.isFinite(z) ? { x, z } : null, g);
   }
+  // The DM changed the hit points of a player's character.
+  tellHp(id, character) {
+    const g = this.byId(id);
+    if (g?.state !== 'in' || g.character?.id !== character.id) return;
+    g.character = character;
+    g.conn.send({ t: 'hp', id: character.id, now: character.hp.now, temp: character.hp.temp });
+  }
   // Someone is dragging a figure: show it to everybody else while it moves.
   tellHeld(f, spot, from) {
     if (!f || f.hidden) return;
@@ -151,7 +168,7 @@ export class HostSession {
   }
   // Sends only the parts that changed since the last time.
   pushTo(g) {
-    const view = playerView(this.store.scene), part = {};
+    const view = playerView(this.store.scene, g.id), part = {};
     if (view.ground === 'image') view.image = this.getImage() ?? null;
     for (const [key, value] of Object.entries(view)) {
       const now = key === 'image' ? value : JSON.stringify(value);
@@ -164,12 +181,12 @@ export class HostSession {
 const isPicture = url => typeof url === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]*$/.test(url);
 
 export class PlayerSession {
-  // on: { waiting(), welcome(), scene(scene, what), image(url), held(id, spot|null), refused(why) }
-  constructor(on) { this.on = on; this.raw = null; this.id = null; this.state = 'connecting'; }
+  // on: { waiting(), welcome(), scene(scene, what), image(url), held(id, spot|null), hp(id, { now, temp }), refused(why) }
+  constructor(on, character = null) { this.on = on; this.character = character; this.raw = null; this.id = null; this.state = 'connecting'; }
 
   connected(conn, name, key) {
     this.conn = conn; this.raw = null; this.state = 'connecting';
-    conn.send({ t: 'hello', v: PROTOCOL, name, key });
+    conn.send({ t: 'hello', v: PROTOCOL, name, key, character: this.character });
   }
   receive(msg) {
     if (!msg || typeof msg !== 'object') return;
@@ -177,6 +194,7 @@ export class PlayerSession {
     else if (msg.t === 'waiting') { this.state = 'waiting'; this.on.waiting(); }
     else if (msg.t === 'welcome') { this.state = 'in'; this.id = String(msg.you); this.on.welcome(); }
     else if (msg.t === 'refused') { this.state = 'refused'; this.on.refused(String(msg.why)); }
+    else if (msg.t === 'hp') this.on.hp(String(msg.id), { now: msg.now, temp: msg.temp });
     else if (msg.t === 'held') this.on.held(String(msg.id), Number.isFinite(msg.x) && Number.isFinite(msg.z) ? { x: msg.x, z: msg.z } : null);
     else if (msg.t === 'scene' && msg.part && typeof msg.part === 'object') {
       const { image, ...part } = msg.part, first = !this.raw;
@@ -189,6 +207,15 @@ export class PlayerSession {
     }
   }
   owns(figure) { return this.state === 'in' && !!figure && figure.owner === this.id; }
+  // A sheet that changed, or one to sit down with ("bring").
+  tellCharacter(character, bring = false) {
+    const old = this.character;
+    if (!bring && old?.id !== character.id) return;
+    this.character = character;
+    if (this.state !== 'in') return;
+    const same = !bring && JSON.stringify({ ...old, hp: { ...old.hp, now: 0, temp: 0 } }) === JSON.stringify({ ...character, hp: { ...character.hp, now: 0, temp: 0 } });
+    this.conn.send(same ? { t: 'hp', now: character.hp.now, temp: character.hp.temp } : { t: 'character', character, bring });
+  }
   move(id, x, y) { if (this.state === 'in') this.conn.send({ t: 'move', id, x, y }); }
   held(id, spot) { if (this.state === 'in') this.conn.send({ t: 'held', id, ...(spot ?? {}) }); }
 }

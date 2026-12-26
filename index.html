@@ -58,6 +58,14 @@
       <button id="leave" class="danger">Leave the table</button>
     </div>
   </section>
+  <section id="my-characters">
+    <h2>My characters</h2>
+    <ul id="characters"></ul>
+    <p id="no-characters" class="small">Bring your character sheet: on D&amp;D Beyond choose "Export to PDF", then open that file here.</p>
+    <div class="row"><button id="import-sheet">Import a sheet</button><button id="new-character">Add by hand</button></div>
+    <button id="backup" class="wide" title="Move your characters to another computer: open this file there with Import a sheet" hidden>Save a backup file</button>
+    <input type="file" id="sheet-file" accept=".pdf,.json,application/pdf,application/json" class="sr" tabindex="-1" aria-label="Character sheet">
+  </section>
   <section id="chosen" hidden>
     <h2>Selected figure</h2>
     <label for="fig-name">Name</label>
@@ -72,6 +80,7 @@
     <label for="fig-owner">Moved by</label>
     <select id="fig-owner"></select>
     <label class="check"><input type="checkbox" id="fig-hidden"> Hide from the players</label>
+    <button id="fig-sheet" class="wide" hidden>Open character sheet</button>
     <div class="row"><button id="fig-copy">Duplicate</button><button id="fig-remove" class="danger">Remove</button></div>
   </section>
   <section class="dm">
@@ -110,11 +119,42 @@
     <input id="join-code" maxlength="12" placeholder="K7Q-P3M" autocapitalize="characters" spellcheck="false">
     <label for="join-name">Your name</label>
     <input id="join-name" maxlength="24">
+    <label for="join-character">Your character</label>
+    <div class="beside"><select id="join-character"></select><button id="join-import" type="button">Import a sheet</button></div>
+    <p class="small">Your DM can open the sheet you bring. The other players cannot.</p>
     <p id="join-error" role="alert"></p>
     <p id="join-status" role="status"></p>
     <div class="row"><button id="join-go" class="main" type="submit">Join</button><button id="join-cancel" type="button">Cancel</button></div>
   </form>
 </dialog>
+
+<dialog id="edit-dialog" aria-labelledby="edit-title">
+  <form id="edit-form" method="dialog" autocomplete="off">
+    <h2 id="edit-title"></h2>
+    <label for="edit-name">Name</label><input id="edit-name" maxlength="40" required>
+    <label for="edit-classes">Class and level</label><input id="edit-classes" maxlength="80" placeholder="Fighter 3 / Rogue 1">
+    <div class="pair">
+      <div><label for="edit-species">Species</label><input id="edit-species" maxlength="60"></div>
+      <div><label for="edit-speed">Speed</label><input id="edit-speed" maxlength="120"></div>
+    </div>
+    <div class="pair">
+      <div><label for="edit-kind">Figure</label><select id="edit-kind"></select></div>
+      <div><label for="edit-size">Size</label><select id="edit-size"><option value="1">Medium</option><option value="2">Large</option><option value="3">Huge</option><option value="4">Gargantuan</option></select></div>
+    </div>
+    <span class="label" id="edit-color-label">Colour</span>
+    <div id="edit-colors" class="swatches" role="group" aria-labelledby="edit-color-label"></div>
+    <div class="pair four">
+      <div><label for="edit-ac">Armour class</label><input id="edit-ac" type="number" min="0" max="60" required></div>
+      <div><label for="edit-hp">Max hit points</label><input id="edit-hp" type="number" min="1" max="9999" required></div>
+      <div><label for="edit-init">Initiative</label><input id="edit-init" type="number" min="-30" max="50" required></div>
+      <div><label for="edit-prof">Proficiency</label><input id="edit-prof" type="number" min="0" max="20" required></div>
+    </div>
+    <div id="edit-scores" class="pair three"></div>
+    <div class="row"><button class="main" type="submit">Save</button><button id="edit-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<aside id="sheet" aria-label="Character sheet" hidden></aside>
 
 <div id="tools" role="toolbar" aria-label="Map tools"></div>
 

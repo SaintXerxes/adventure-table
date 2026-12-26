@@ -1,25 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store, sampleScene } from '../js/state.js';
+import { cleanCharacter } from '../js/character.js';
 import { HostSession, PlayerSession, makeCode, readCode, showCode, fingerprint, playerView } from '../js/session.js';
 
 const KEY = 'k'.repeat(32), noop = () => {};
 const settle = () => new Promise(r => setTimeout(r, 15));
 
 function table() {
-  const store = new Store(sampleScene());
-  const host = new HostSession(store, () => 'data:image/jpeg;base64,AAAA', { changed: noop, joined: noop, left: noop, held: noop }, 0);
+  const store = new Store(sampleScene()), news = [];
+  const host = new HostSession(store, () => 'data:image/jpeg;base64,AAAA', { changed: noop, joined: noop, left: noop, held: noop, character: (g, c, bring) => news.push([g.id, c, bring]) }, 0);
   store.onChange(() => host.push());
-  const seat = async (name, key = KEY) => {
+  const seat = async (name, key = KEY, character = null) => {
     const log = { scene: null, refused: null, held: [], image: null, raw: [] };
-    const player = new PlayerSession({ waiting: noop, welcome: noop, scene: s => { log.scene = s; }, image: i => { log.image = i; }, held: (id, s) => log.held.push([id, s]), refused: w => { log.refused = w; } });
+    const player = new PlayerSession({ waiting: noop, welcome: noop, scene: s => { log.scene = s; }, image: i => { log.image = i; }, held: (id, s) => log.held.push([id, s]), hp: (id, hp) => { log.hp = [id, hp]; }, refused: w => { log.refused = w; } }, character);
     const conn = { send: m => { m = structuredClone(m); log.raw.push(m); player.receive(m); }, close: noop };
     host.connected(conn);
     player.connected({ send: m => host.receive(conn, structuredClone(m)) }, name, key);
     await settle();
     return { player, log, conn };
   };
-  return { store, host, seat };
+  return { store, host, seat, news };
 }
 
 test('codes are easy to type and wrong ones are caught', () => {
@@ -90,4 +91,27 @@ test('nonsense from a stranger is ignored', async () => {
   host.connected(conn);
   for (const m of [null, 5, 'x', {}, { t: 'move' }, { t: 'held', id: {} }, { t: 'hello', v: 99 }]) await host.receive(conn, m);
   assert.deepEqual(sent, [{ t: 'refused', why: 'version' }]);
+});
+
+test('a sheet goes to the DM and to nobody else', async () => {
+  const { host, seat, store, news } = table(), OTHER = 'o'.repeat(32);
+  const hero = cleanCharacter({ name: 'Tilda', classes: 'Bard 2', hp: { max: 15 }, features: 'secret pact' });
+  const a = await seat('Anna', KEY, hero), b = await seat('Ben', OTHER);
+  const anna = await fingerprint(KEY);
+  assert.equal(host.byId(anna).character.name, 'Tilda'); assert.equal(news.length, 0);
+  host.admit(anna); host.admit(await fingerprint(OTHER));
+  store.update(() => { Object.assign(store.scene.figures[0], { owner: anna, sheet: hero.id }); }, 'figures'); await settle();
+  assert.equal(a.log.scene.figures[0].sheet, hero.id); assert.equal(b.log.scene.figures[0].sheet, undefined);
+  assert.ok(!JSON.stringify(b.log.raw).includes('secret pact') && !JSON.stringify(b.log.raw).includes(hero.id));
+
+  // Hit points go both ways.
+  a.player.tellCharacter({ ...hero, hp: { max: 15, now: 9, temp: 0 } }); await settle();
+  assert.equal(news.at(-1)[1].hp.now, 9); assert.equal(news.at(-1)[2], false);
+  host.tellHp(anna, { ...hero, hp: { max: 15, now: 4, temp: 3 } });
+  assert.deepEqual(a.log.hp, [hero.id, { now: 4, temp: 3 }]); assert.equal(b.log.hp, undefined);
+
+  // Another character only comes along when asked to.
+  const second = cleanCharacter({ name: 'Orla' }), before = news.length;
+  a.player.tellCharacter(second); await settle(); assert.equal(news.length, before);
+  a.player.tellCharacter(second, true); await settle(); assert.deepEqual([news.at(-1)[1].name, news.at(-1)[2]], ['Orla', true]);
 });

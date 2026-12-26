@@ -1,4 +1,4 @@
-// Saves the map in this browser, on this computer. Nothing is uploaded.
+// Saves the map and the characters in this browser, on this computer. Nothing is uploaded.
 const DB = 'dnd-tabletop', STORE = 'table';
 
 function open() {
@@ -27,6 +27,13 @@ export async function load(key) {
 }
 export async function save(key, value) {
   try { await run('readwrite', s => s.put(value, key)); return true; } catch { return false; }
+}
+
+export async function loadAll(prefix) {
+  try { return await run('readonly', s => s.getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'))); } catch { return []; }
+}
+export async function remove(key) {
+  try { await run('readwrite', s => s.delete(key)); } catch { /* nothing was stored */ }
 }
 
 // Shrinks a picked picture so that it stays fast and small enough to keep.

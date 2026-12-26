@@ -102,6 +102,7 @@ export function cleanScene(raw) {
       x: clampInt(f.x, 0, w - size, 0), y: clampInt(f.y, 0, h - size, 0),
       dir: Number(f.dir) || 0,
       ...(/^[0-9a-f]{16}$/.test(f.owner) && { owner: f.owner }), // the player who moves it
+      ...(/^c[0-9a-f]{16}$/.test(f.sheet) && { sheet: f.sheet }), // the character it stands for
       ...(f.hidden === true && { hidden: true }), // only the DM sees it
     });
   }
