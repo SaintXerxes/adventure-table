@@ -1,4 +1,4 @@
-// Saves the map and the characters in this browser, on this computer. Nothing is uploaded.
+// Saves the map, characters and own sounds in this browser, on this computer. Nothing is uploaded.
 const DB = 'dnd-tabletop', STORE = 'table';
 
 function open() {

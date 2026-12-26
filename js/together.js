@@ -30,7 +30,8 @@ function deviceKey() {
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children.filter(c => c != null)); return e; };
 
 // app: { store, table, toast, image(), enterAsPlayer(), leaveAsPlayer(), showScene(), showImage(), figuresChanged(),
-//        character(id), placeCharacter(character, owner), dressFigure(character, owner), partyChanged(character, owner), hpFromDm(id, hp) }
+//        character(id), placeCharacter(character, owner), dressFigure(character, owner), partyChanged(character, owner), hpFromDm(id, hp),
+//        sound() gives the soundboard }
 export function setUpTogether(app) {
   let hosting = null, playing = null, busy = false;
   let names = {}; // player fingerprint -> name, remembered between evenings
@@ -54,6 +55,8 @@ export function setUpTogether(app) {
         joined: name => app.toast(`${name} is at the table.`),
         left: name => app.toast(`${name} has left.`),
         held: (id, spot) => app.table.hold(id, spot),
+        sound: () => app.sound().shared(),
+        file: id => app.sound().file(id),
         character(g, character, bring) {
           if (!app.partyChanged(character, g.id)) return;
           if (bring) { app.placeCharacter(character, g.id); app.toast(`${g.name} brings ${character.name} to the table.`); }
@@ -165,6 +168,8 @@ export function setUpTogether(app) {
       },
       image: app.showImage,
       hp: app.hpFromDm,
+      sound: mix => app.sound().fromDm(mix),
+      effect: (id, variant) => app.sound().effectFromDm(id, variant),
       held: (id, spot) => app.table.hold(id, spot),
       retrying: () => { line('Connection lost. Trying again…'); app.toast('Connection lost. Trying again…'); },
       refused(why) {
@@ -220,6 +225,9 @@ export function setUpTogether(app) {
       if (playing) playing.session.held(id, spot);
       else if (hosting) hosting.session.tellHeld(app.store.figure(id), spot, null);
     },
+    tellSound() { hosting?.session.tellSound(); },
+    tellEffect(id, variant) { hosting?.session.tellEffect(id, variant); },
+    fetchFile: id => playing?.session.fetchFile(id) ?? Promise.resolve(null),
     // Our own character changed, or we sit down with one.
     tellCharacter(character, bring) {
       if (!playing) return;

@@ -8,7 +8,7 @@ const el = (tag, props = {}, ...children) => { const e = Object.assign(document.
 const SKILL_NAMES = Object.entries({ dex: ['Acrobatics', 'Sleight of Hand', 'Stealth'], wis: ['Animal Handling', 'Insight', 'Medicine', 'Perception', 'Survival'], int: ['Arcana', 'History', 'Investigation', 'Nature', 'Religion'], str: ['Athletics'], cha: ['Deception', 'Intimidation', 'Performance', 'Persuasion'] })
   .flatMap(([ability, names]) => names.map(name => ({ name, ability }))).sort((a, b) => a.name.localeCompare(b.name));
 
-// app: { toast, colors, pictures(), place(character), figureOf(id), showFigure(id), changed(character), isPlayer(), atTable(id) }
+// app: { toast, colors, pictures(), place(character), figureOf(id), showFigure(id), changed(character), isPlayer(), atTable(id), layout() }
 export async function setUpCharacters(app) {
   const mine = new Map((await loadAll('character:')).map(cleanCharacter).filter(Boolean).map(c => [c.id, c]));
   let open = null; // the sheet at the side: { character, mine }
@@ -145,7 +145,7 @@ export async function setUpCharacters(app) {
     const amount = same ? $('hp-amount')?.value : '', top = same ? $('sheet').scrollTop : 0;
     open = { character, mine: isMine };
     $('sheet').hidden = false;
-    document.body.classList.add('sheet-open');
+    app.layout();
     $('sheet').replaceChildren(...sheet(character, isMine));
     for (const d of $('sheet').querySelectorAll('details')) d.open = unfolded.has(d.dataset.part);
     if (amount) $('hp-amount').value = amount;
@@ -156,7 +156,7 @@ export async function setUpCharacters(app) {
     if (!open) return;
     open = null;
     $('sheet').hidden = true;
-    document.body.classList.remove('sheet-open');
+    app.layout();
     draw();
   }
 

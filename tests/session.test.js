@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store, sampleScene } from '../js/state.js';
+import { cleanMix } from '../js/sounds.js';
 import { cleanCharacter } from '../js/character.js';
 import { HostSession, PlayerSession, makeCode, readCode, showCode, fingerprint, playerView } from '../js/session.js';
 
@@ -8,19 +9,19 @@ const KEY = 'k'.repeat(32), noop = () => {};
 const settle = () => new Promise(r => setTimeout(r, 15));
 
 function table() {
-  const store = new Store(sampleScene()), news = [];
-  const host = new HostSession(store, () => 'data:image/jpeg;base64,AAAA', { changed: noop, joined: noop, left: noop, held: noop, character: (g, c, bring) => news.push([g.id, c, bring]) }, 0);
+  const store = new Store(sampleScene()), news = [], sound = { mix: { beds: { rain: 0.5 } }, files: {} };
+  const host = new HostSession(store, () => 'data:image/jpeg;base64,AAAA', { changed: noop, joined: noop, left: noop, held: noop, character: (g, c, bring) => news.push([g.id, c, bring]), sound: () => sound.mix, file: async id => sound.files[id] ?? null }, 0);
   store.onChange(() => host.push());
   const seat = async (name, key = KEY, character = null) => {
     const log = { scene: null, refused: null, held: [], image: null, raw: [] };
-    const player = new PlayerSession({ waiting: noop, welcome: noop, scene: s => { log.scene = s; }, image: i => { log.image = i; }, held: (id, s) => log.held.push([id, s]), hp: (id, hp) => { log.hp = [id, hp]; }, refused: w => { log.refused = w; } }, character);
+    const player = new PlayerSession({ waiting: noop, welcome: noop, scene: s => { log.scene = s; }, image: i => { log.image = i; }, held: (id, s) => log.held.push([id, s]), hp: (id, hp) => { log.hp = [id, hp]; }, sound: m => { log.mix = m; }, effect: (id, n) => { log.effect = [id, n]; }, refused: w => { log.refused = w; } }, character);
     const conn = { send: m => { m = structuredClone(m); log.raw.push(m); player.receive(m); }, close: noop };
     host.connected(conn);
     player.connected({ send: m => host.receive(conn, structuredClone(m)) }, name, key);
     await settle();
     return { player, log, conn };
   };
-  return { store, host, seat, news };
+  return { store, host, seat, news, sound };
 }
 
 test('codes are easy to type and wrong ones are caught', () => {
@@ -114,4 +115,28 @@ test('a sheet goes to the DM and to nobody else', async () => {
   const second = cleanCharacter({ name: 'Orla' }), before = news.length;
   a.player.tellCharacter(second); await settle(); assert.equal(news.length, before);
   a.player.tellCharacter(second, true); await settle(); assert.deepEqual([news.at(-1)[1].name, news.at(-1)[2]], ['Orla', true]);
+});
+
+test('players hear what the DM plays, files arrive whole', async () => {
+  const { host, seat, sound } = table(), OTHER = 'o'.repeat(32), id = 's0123456789abcdef';
+  const data = crypto.getRandomValues(new Uint8Array(60000)), big = new Uint8Array(48 * 1024 * 9 + 777).map((_, i) => data[i % 60000] ^ (i >> 12));
+  sound.files[id] = { type: 'audio/ogg', data: big.buffer };
+  const a = await seat('Anna'), b = await seat('Ben', OTHER);
+  assert.equal(a.log.mix, undefined);
+  const early = a.player.fetchFile(id); await settle(); // still waiting outside: nothing is sent
+  assert.ok(!a.log.raw.some(m => m.t === 'piece'));
+  host.admit(await fingerprint(KEY));
+  assert.deepEqual(a.log.mix, sound.mix); assert.equal(b.log.mix, undefined);
+  host.tellEffect('sword', 2); assert.deepEqual(a.log.effect, ['sword', 2]); assert.equal(b.log.effect, undefined);
+  const blob = await early;
+  assert.equal(blob.type, 'audio/ogg'); assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), big);
+  assert.equal(await a.player.fetchFile('sffffffffffffffff'), null);
+  const cut = a.player.fetchFile(id); a.player.stop(); assert.equal(await cut, null);
+});
+
+test('a strange mix is made harmless', () => {
+  assert.deepEqual(cleanMix(null), { music: null, musicVolume: 0.5, beds: {}, load: [] });
+  const m = cleanMix({ music: { id: '../../x', at: 3 }, musicVolume: 99, beds: { rain: -4, 'http://x': 1, constructor: 1, fire: 'loud' }, load: ['sword', 's0123456789abcdef', {}] });
+  assert.deepEqual(m, { music: null, musicVolume: 1, beds: { rain: 0, fire: 0.5 }, load: ['s0123456789abcdef'] });
+  assert.equal(cleanMix({ music: { id: 'tavern', at: 12, turn: 3 } }).music.at, 12);
 });

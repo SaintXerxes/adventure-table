@@ -5,6 +5,7 @@ import { FIGURE_KINDS, figureThumbnails } from './figures.js';
 import { load, loadAll, save, readMapImage } from './storage.js';
 import { setUpTogether } from './together.js';
 import { setUpCharacters } from './characters.js';
+import { setUpSoundboard } from './soundboard.js';
 import { cleanCharacter } from './character.js';
 
 const $ = id => document.getElementById(id);
@@ -36,7 +37,7 @@ const savedScene = cleanScene(await load('scene'));
 const store = new Store(savedScene ?? sampleScene());
 let tool = 'move', selected = null, erasing = false, imageUrl = savedImage;
 
-let toastTimer, together, characters, pictures = {};
+let toastTimer, together, characters, sound, pictures = {};
 function toast(text, ms = 3200, action = null) {
   $('toast').textContent = text;
   if (action) {
@@ -337,7 +338,7 @@ function togglePanel(open) {
 
 addEventListener('keydown', e => {
   const typing = e.target.matches('input:not([type=checkbox]),select');
-  if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { if (!$('sheet').hidden) { characters.close(); return; } e.target.blur?.(); table.cancelGesture(); setTool('move'); select(null); togglePanel(false); return; }
+  if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { if (!$('sheet').hidden) { characters.close(); return; } if (sound.isOpen()) { sound.close(); return; } e.target.blur?.(); table.cancelGesture(); setTool('move'); select(null); togglePanel(false); return; }
   if (typing) return;
   if (document.querySelector('dialog[open]')) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -391,6 +392,7 @@ together = setUpTogether({
   store, table, toast,
   image: () => imageUrl,
   character: id => characters.get(id) ?? null,
+  sound: () => sound,
   placeCharacter, dressFigure, partyChanged,
   hpFromDm(id, hp) {
     const c = characters.hpFromTable(id, hp);
@@ -407,6 +409,7 @@ together = setUpTogether({
     $('map-name').readOnly = true;
     table.setImage(null);
     store.past = []; store.future = [];
+    sound.enter();
     fresh = true;
   },
   leaveAsPlayer() {
@@ -418,6 +421,7 @@ together = setUpTogether({
     redraw(store.scene, 'all');
     setTool('move'); table.view();
     characters.figuresChanged();
+    sound.leave();
   },
   showScene(scene, what) {
     const same = store.scene.w === scene.w && store.scene.h === scene.h;
@@ -432,13 +436,21 @@ let fresh = false;
 
 await Promise.all(['700 40px "Alegreya Sans"', '600 30px "Grenze Gotisch"'].map(f => document.fonts.load(f))).catch(() => {});
 pictures = figureThumbnails('#a83232');
+// The sheet and the sound panel share the left side.
+const layout = () => document.body.classList.toggle('side-open', !$('sheet').hidden || !$('sound').hidden);
+sound = await setUpSoundboard({
+  toast, layout,
+  isPlayer: () => together.isPlayer(),
+  tellSound: () => together.tellSound(), tellEffect: (id, variant) => together.tellEffect(id, variant), fetchFile: id => together.fetchFile(id),
+  opened() { togglePanel(false); characters.close(); },
+});
 characters = await setUpCharacters({
   toast, colors: Object.keys(COLORS), colorName: c => COLORS[c],
   pictures: () => pictures,
   isPlayer: () => together.isPlayer(),
   figureOf: id => store.scene.figures.find(f => f.sheet === id && (together.isPlayer() ? together.owns(f) : !f.owner)),
   atTable: id => together.isPlayer() ? together.brought() === id : store.scene.figures.some(f => f.sheet === id && !f.owner),
-  opened: () => togglePanel(false),
+  opened() { togglePanel(false); sound.close(); }, layout,
   showFigure(id) { select(id); table.lookAt(id); },
   place(c) {
     if (together.isPlayer()) { together.tellCharacter(c, true); toast(`${c.name} joins the table.`); return; }
@@ -478,5 +490,5 @@ drawPanel();
 $('loading').remove();
 table.start();
 characters.draw();
-window.tabletop = { store, table, party };
+window.tabletop = { store, table, party, sound };
 together.begin();

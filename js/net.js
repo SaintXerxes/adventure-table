@@ -113,6 +113,6 @@ export function join(code, name, key, character, on) {
 
   return {
     session,
-    leave() { over = true; conn?.send({ t: 'bye' }); setTimeout(() => peer?.destroy(), 300); },
+    leave() { over = true; session.stop(); conn?.send({ t: 'bye' }); setTimeout(() => peer?.destroy(), 300); },
   };
 }

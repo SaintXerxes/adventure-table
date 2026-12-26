@@ -21,6 +21,7 @@
   <p id="loading">Setting the table…</p>
   <output id="distance" hidden></output>
   <p id="toast" role="status"></p>
+  <p id="sound-wake" hidden>Click anywhere to hear your DM's music.</p>
 </main>
 
 <header>
@@ -35,6 +36,7 @@
     <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
     <button id="view-top" title="Look straight down">From above</button>
     <button id="view-table" title="Back to the normal view">At the table</button>
+    <button id="open-sound" aria-expanded="false" aria-controls="sound">Sound</button>
     <button id="open-panel" aria-expanded="false" aria-controls="panel">Figures and map</button>
   </div>
 </nav>
@@ -154,7 +156,38 @@
   </form>
 </dialog>
 
-<aside id="sheet" aria-label="Character sheet" hidden></aside>
+<aside id="sound" class="side" aria-label="Sound" hidden>
+  <header><h2>Sound</h2><button id="sound-close" class="close">Close</button></header>
+  <label for="sound-volume">Volume on this device</label>
+  <div class="beside"><input id="sound-volume" type="range" min="0" max="100"><button id="sound-mute">Mute</button></div>
+  <p id="sound-now" class="player"></p>
+  <div class="dm">
+    <h3>Set the scene</h3>
+    <div id="settings" class="pads"></div>
+    <button id="sound-stop" class="wide">Stop everything</button>
+    <label class="check"><input type="checkbox" id="sound-share"> Players hear it too</label>
+    <h3>Effects</h3>
+    <div id="effects"></div>
+    <button id="add-effect" class="wide">Add my own effects</button>
+    <h3>Music</h3>
+    <div class="row"><button id="music-pause">Play</button><button id="music-next">Next</button></div>
+    <label for="music-volume">Music volume</label>
+    <input id="music-volume" type="range" min="0" max="100">
+    <label class="check"><input type="checkbox" id="music-repeat"> Repeat the same piece</label>
+    <ul id="tracks"></ul>
+    <button id="add-music" class="wide">Add my own music</button>
+    <h3>Ambience</h3>
+    <ul id="beds"></ul>
+    <button id="add-ambience" class="wide">Add my own ambience</button>
+    <p class="small">Your own files stay in this browser. While you host, the players' browsers get the ones you play.</p>
+  </div>
+  <input type="file" id="sound-file" accept="audio/*,.mp3,.ogg,.wav,.m4a,.flac" multiple class="sr" tabindex="-1" aria-label="Sound files">
+  <details><summary>Where the sounds come from</summary>
+    <p class="small">Rain by alex36917, storm by digifishmusic and waves by Luftrum (Freesound, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY</a>, shortened). Other recordings are free of rights: kvgarlic, Falcet, gluckose and felix.blume on Freesound, stephan, ezwa and Lisa Redfern on SoundBible, Kenney, and authors on OpenGameArt. The tavern jigs and By the hearth are traditional tunes, recorded with the FluidR3 instruments by Frank Wen.</p>
+  </details>
+</aside>
+
+<aside id="sheet" class="side" aria-label="Character sheet" hidden></aside>
 
 <div id="tools" role="toolbar" aria-label="Map tools"></div>
 

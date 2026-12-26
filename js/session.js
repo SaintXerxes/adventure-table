@@ -5,9 +5,11 @@
 // ("move my figure there") and get back what they are allowed to see.
 import { cleanScene } from './state.js';
 import { cleanCharacter } from './character.js';
+import { isOwn } from './sounds.js';
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 const MAX_PLAYERS = 12;
+const CHUNK = 48 * 1024, MAX_FILE = 60e6; // sound files travel in small pieces, so that the game stays quick
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // no 0/O or 1/I/L, they get mixed up
 
 export function makeCode(random = n => crypto.getRandomValues(new Uint32Array(n))) {
@@ -37,12 +39,14 @@ export function playerView(scene, me) {
 }
 
 export class HostSession {
-  // on: { changed(), joined(name), left(name), held(id, spot|null), character(guest, character, bring) }
+  // on: { changed(), joined(name), left(name), held(id, spot|null), character(guest, character, bring),
+  //       sound() gives what plays now, file(id) gives { type, data } of a sound the players may hear }
   constructor(store, getImage, on, wait = 50) {
     this.store = store; this.getImage = getImage; this.on = on; this.wait = wait;
     this.guests = new Map(); // connection -> { id, name, state, sent, seen }
     this.welcome = new Set(); // players let in before may come back without asking
     this.lastPush = 0; this.timer = null;
+    this.files = new Map();
   }
   list(state) { return [...this.guests.values()].filter(g => g.state === state); }
 
@@ -70,6 +74,7 @@ export class HostSession {
     } else if (g.state !== 'in') return;
     else if (msg.t === 'move') this.move(g, msg);
     else if (msg.t === 'held') this.held(g, msg);
+    else if (msg.t === 'want') await this.sendPiece(g, msg);
     else if (msg.t === 'character') {
       const character = cleanCharacter(msg.character);
       if (character) { g.character = character; this.on.character(g, character, msg.bring === true); }
@@ -90,6 +95,7 @@ export class HostSession {
     g.conn.send({ t: 'welcome', you: id });
     if (g.character) this.on.character(g, g.character, false);
     this.pushTo(g);
+    if (this.on.sound) g.conn.send({ t: 'sound', mix: this.on.sound() });
     this.on.joined(g.name);
     this.on.changed();
   }
@@ -142,6 +148,20 @@ export class HostSession {
     const f = this.owned(g, id);
     if (f) this.tellHeld(f, Number.isFinite(x) && Number.isFinite(z) ? { x, z } : null, g);
   }
+  // ---- sound ----
+
+  tellSound() { for (const g of this.list('in')) g.conn.send({ t: 'sound', mix: this.on.sound() }); }
+  tellEffect(id, variant) { for (const g of this.list('in')) g.conn.send({ t: 'effect', id, variant }); }
+  async sendPiece(g, { id, from }) {
+    if (!isOwn(id) || !Number.isInteger(from) || from < 0) return;
+    // The files in transit stay unpacked; whether they may be heard is asked at every start.
+    if (from === 0 || !this.files.has(id)) this.files.set(id, this.on.file(id));
+    if (this.files.size > 4) this.files.delete(this.files.keys().next().value);
+    const file = await this.files.get(id);
+    if (g.state !== 'in' || !this.guests.has(g.conn)) return;
+    g.conn.send({ t: 'piece', id, from, total: file?.data.byteLength ?? 0, type: file?.type ?? '', data: file?.data.slice(from, from + CHUNK) ?? null });
+  }
+
   // The DM changed the hit points of a player's character.
   tellHp(id, character) {
     const g = this.byId(id);
@@ -181,8 +201,8 @@ export class HostSession {
 const isPicture = url => typeof url === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]*$/.test(url);
 
 export class PlayerSession {
-  // on: { waiting(), welcome(), scene(scene, what), image(url), held(id, spot|null), hp(id, { now, temp }), refused(why) }
-  constructor(on, character = null) { this.on = on; this.character = character; this.raw = null; this.id = null; this.state = 'connecting'; }
+  // on: { waiting(), welcome(), scene(scene, what), image(url), held(id, spot|null), hp(id, { now, temp }), sound(mix), effect(id, variant), refused(why) }
+  constructor(on, character = null) { this.on = on; this.character = character; this.raw = null; this.id = null; this.state = 'connecting'; this.downloads = new Map(); }
 
   connected(conn, name, key) {
     this.conn = conn; this.raw = null; this.state = 'connecting';
@@ -192,8 +212,11 @@ export class PlayerSession {
     if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'ping') this.conn.send({ t: 'pong' });
     else if (msg.t === 'waiting') { this.state = 'waiting'; this.on.waiting(); }
-    else if (msg.t === 'welcome') { this.state = 'in'; this.id = String(msg.you); this.on.welcome(); }
+    else if (msg.t === 'welcome') { this.state = 'in'; this.id = String(msg.you); this.on.welcome(); for (const d of this.downloads.values()) this.ask(d); }
     else if (msg.t === 'refused') { this.state = 'refused'; this.on.refused(String(msg.why)); }
+    else if (msg.t === 'sound') this.on.sound(msg.mix);
+    else if (msg.t === 'effect') this.on.effect(String(msg.id), Number(msg.variant));
+    else if (msg.t === 'piece') this.piece(msg);
     else if (msg.t === 'hp') this.on.hp(String(msg.id), { now: msg.now, temp: msg.temp });
     else if (msg.t === 'held') this.on.held(String(msg.id), Number.isFinite(msg.x) && Number.isFinite(msg.z) ? { x: msg.x, z: msg.z } : null);
     else if (msg.t === 'scene' && msg.part && typeof msg.part === 'object') {
@@ -206,6 +229,45 @@ export class PlayerSession {
       this.on.scene(cleanScene(this.raw), first ? 'all' : only('figures') ? 'figures' : only('tiles') ? 'tiles' : only('mood') ? 'mood' : 'all');
     }
   }
+  // Gets a sound file from the DM's computer, piece by piece. Resolves to a
+  // Blob, or to null if there is no such file.
+  fetchFile(id) {
+    const running = this.downloads.get(id);
+    if (running) return running.done;
+    const d = { id, pieces: new Map(), got: 0, asked: 0, total: null };
+    d.done = new Promise(resolve => { d.resolve = resolve; });
+    this.downloads.set(id, d);
+    this.ask(d);
+    return d.done;
+  }
+  // Four pieces are under way at a time. After a lost line the missing ones are asked for again.
+  ask(d) {
+    if (this.state !== 'in') return;
+    d.asked = 0; d.total = null;
+    while (d.pieces.has(d.asked)) d.asked += CHUNK;
+    this.conn.send({ t: 'want', id: d.id, from: d.asked });
+    d.asked += CHUNK;
+  }
+  piece({ id, from, total, type, data }) {
+    const d = this.downloads.get(id);
+    if (!d || !Number.isInteger(from)) return;
+    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? data : null;
+    if (!bytes || !(total > 0 && total <= MAX_FILE) || bytes.byteLength > CHUNK) { this.finish(d, null); return; }
+    if (!d.pieces.has(from)) { d.pieces.set(from, bytes); d.got += bytes.byteLength; }
+    if (d.got >= total) {
+      const kind = /^(audio|video)\/[\w.+-]+$/.test(type) ? type : 'audio/mpeg';
+      this.finish(d, new Blob([...d.pieces].sort(([a], [b]) => a - b).map(([, p]) => p), { type: kind }));
+      return;
+    }
+    for (let ahead = d.total == null ? 4 : 1; ahead > 0 && d.asked < total; d.asked += CHUNK) {
+      if (d.pieces.has(d.asked)) continue;
+      this.conn.send({ t: 'want', id, from: d.asked });
+      ahead--;
+    }
+    d.total = total;
+  }
+  finish(d, blob) { this.downloads.delete(d.id); d.resolve(blob); }
+  stop() { for (const d of [...this.downloads.values()]) this.finish(d, null); }
   owns(figure) { return this.state === 'in' && !!figure && figure.owner === this.id; }
   // A sheet that changed, or one to sit down with ("bring").
   tellCharacter(character, bring = false) {

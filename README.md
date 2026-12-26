@@ -2,7 +2,7 @@
 
 A 3D tabletop for Dungeons & Dragons evenings that runs in the browser. No installation and no server of our own.
 
-**Status:** step 3 of the plan. You can build a map, host a session, let friends join with a code, and bring characters from PDF sheets. DM tools and the monster codex come next.
+**Status:** step 3 of the plan. You can build a map, host a session, let friends join with a code, and bring characters from PDF sheets. The DM plays music, ambience and effects for everyone. DM tools and the monster codex come next.
 
 ## Characters
 
@@ -25,6 +25,8 @@ The page has to be opened through a small local web server, because browsers blo
 - `js/character.js`: what a character is, and how a PDF's fields become one
 - `js/characters.js`: the "My characters" panel and the sheet at the side
 - `js/pdf.js`: gets the form fields out of a PDF
+- `js/sounds.js`, `js/audio.js`, `js/soundboard.js`: the list of sounds, the player, and the sound panel
+- `sounds/`: music, ambience and effects, sources in `sounds/CREDITS.txt`; `tools/compose.py` writes the music
 - `js/session.js`: the rules of playing together, who may see and move what
 - `js/net.js`: the connection between the computers
 - `js/together.js`: the "Play together" panel
